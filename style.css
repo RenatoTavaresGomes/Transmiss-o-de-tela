@@ -273,3 +273,25 @@ video {
   will-change: transform;
 }
 .zoom-hint { margin-top: 10px; }
+
+/* restrição por GPS */
+.area-info {
+  font-size: 0.85rem;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.area-on  { color: #8fe0ad; border-color: rgba(47,184,102,0.4); background: rgba(47,184,102,0.08); }
+.area-warn { color: #f2c46d; border-color: rgba(226,163,61,0.4); background: rgba(226,163,61,0.08); }
+.area-off { color: var(--text-dim); }
+.viewer-list {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 14px;
+  font-size: 0.85rem;
+  color: var(--text-dim);
+  max-height: 180px;
+  overflow-y: auto;
+}
+.viewer-list li { padding: 3px 0; }
+a { color: #7fb0ff; }

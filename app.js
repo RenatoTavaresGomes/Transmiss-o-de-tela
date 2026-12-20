@@ -7,10 +7,13 @@
      TRANSMISSOR da sala; todos os outros passam a ver a tela dele.
    - Ao parar a transmissão, volta a ser receptor.
    - "?id=nome" no link escolhe outra sala.
-   ============================================================ */
 
-// >>> Nome fixo da sala padrão (use algo pouco óbvio) <<<
-const SALA_PADRAO = "renato-tela-7k3q";
+   RESTRIÇÃO POR GPS (config.js → GPS):
+   - O transmissor guarda a área permitida.
+   - Cada receptor envia a posição do GPS a cada poucos segundos.
+   - O transmissor só manda o vídeo enquanto o receptor estiver
+     dentro da área; saiu, perdeu o sinal ou parou de enviar → corta.
+   ============================================================ */
 
 const RETRY_MS = 4000;          // intervalo entre tentativas
 const VIDEO_WAIT_MS = 15000;    // tempo máx. esperando o vídeo após achar a sala
@@ -58,6 +61,49 @@ function mostrarTela(nome) {
 }
 
 /* ============================================================
+   GEOMETRIA (área permitida)
+   ============================================================ */
+
+// área usada pelo transmissor: a salva neste navegador (area.html) ou a do config.js
+function areaDoTransmissor() {
+  try {
+    const salva = JSON.parse(localStorage.getItem("area-permitida") || "null");
+    if (Array.isArray(salva) && salva.length >= 3) return { pontos: salva, origem: "salva neste navegador" };
+  } catch (e) {}
+  if (Array.isArray(GPS.AREA) && GPS.AREA.length >= 3) return { pontos: GPS.AREA, origem: "config.js" };
+  return { pontos: [], origem: "" };
+}
+
+// ponto dentro do polígono (ray casting) — [lat, lng]
+function dentroDoPoligono(lat, lng, poligono) {
+  let dentro = false;
+  for (let i = 0, j = poligono.length - 1; i < poligono.length; j = i++) {
+    const [yi, xi] = poligono[i];
+    const [yj, xj] = poligono[j];
+    const cruza = (yi > lat) !== (yj > lat) &&
+      lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
+    if (cruza) dentro = !dentro;
+  }
+  return dentro;
+}
+
+// distância aproximada (m) do ponto até a borda do polígono
+function distanciaAteBorda(lat, lng, poligono) {
+  const R = 6371000;
+  const kx = Math.cos((lat * Math.PI) / 180) * (Math.PI / 180) * R;
+  const ky = (Math.PI / 180) * R;
+  let min = Infinity;
+  for (let i = 0, j = poligono.length - 1; i < poligono.length; j = i++) {
+    const ax = (poligono[j][1] - lng) * kx, ay = (poligono[j][0] - lat) * ky;
+    const bx = (poligono[i][1] - lng) * kx, by = (poligono[i][0] - lat) * ky;
+    const dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+    min = Math.min(min, Math.hypot(ax + t * dx, ay + t * dy));
+  }
+  return min;
+}
+
+/* ============================================================
    RECEPTOR
    ============================================================ */
 
@@ -68,6 +114,10 @@ let rxCall = null;
 let rxRetryTimer = null;
 let rxVideoTimer = null;
 let rxAoVivo = false;
+let rxBloqueado = false;
+let rxGpsWatch = null;
+let rxGpsTimer = null;
+let rxUltimaPos = null;
 
 function logRx(msg) {
   $("#rx-log").textContent = msg;
@@ -88,16 +138,23 @@ function iniciarReceptor() {
   $("#rx-sala-input").value = salaAtual;
   rxAtivo = true;
   rxAoVivo = false;
+  rxBloqueado = false;
   criarRxPeer();
+}
+
+function fecharConexaoRx() {
+  clearTimeout(rxVideoTimer);
+  pararGpsRx();
+  rxBloqueado = false;
+  if (rxConn) { const c = rxConn; rxConn = null; c.close(); }
+  if (rxCall) { const c = rxCall; rxCall = null; c.close(); }
 }
 
 function pararReceptor() {
   rxAtivo = false;
   rxAoVivo = false;
   clearTimeout(rxRetryTimer);
-  clearTimeout(rxVideoTimer);
-  if (rxConn) { const c = rxConn; rxConn = null; c.close(); }
-  if (rxCall) { const c = rxCall; rxCall = null; c.close(); }
+  fecharConexaoRx();
   if (rxPeer) { const p = rxPeer; rxPeer = null; p.destroy(); }
   $("#rx-video").srcObject = null;
 }
@@ -110,9 +167,7 @@ function trocarSala(nova) {
   history.replaceState(null, "", linkDaSala(nova));
 
   clearTimeout(rxRetryTimer);
-  clearTimeout(rxVideoTimer);
-  if (rxConn) { const c = rxConn; rxConn = null; c.close(); }
-  if (rxCall) { const c = rxCall; rxCall = null; c.close(); }
+  fecharConexaoRx();
   rxAoVivo = false;
   $("#rx-video").srcObject = null;
   logRx("");
@@ -155,14 +210,21 @@ function criarRxPeer() {
       video.srcObject = stream;
       video.play().catch(() => {});
       rxAoVivo = true;
+      rxBloqueado = false;
       resetZoom();
       setStatus("ao vivo", "ok");
       setRxOverlay(null);
       logRx('Assistindo a sala "' + salaAtual + '".');
     });
 
-    call.on("close", () => { if (call === rxCall) perdeuTransmissao(); });
-    call.on("error", () => { if (call === rxCall) perdeuTransmissao(); });
+    const fim = () => {
+      if (call !== rxCall) return;
+      rxCall = null;
+      if (rxBloqueado) return; // corte pelo GPS: a mensagem já foi mostrada
+      perdeuTransmissao();
+    };
+    call.on("close", fim);
+    call.on("error", fim);
   });
 
   peer.on("disconnected", () => {
@@ -206,32 +268,127 @@ function criarRxPeer() {
 function tentarConectar() {
   if (!rxAtivo || !rxPeer || rxPeer.destroyed) return;
   clearTimeout(rxRetryTimer);
-  clearTimeout(rxVideoTimer);
+  fecharConexaoRx();
 
-  if (rxConn) { const c = rxConn; rxConn = null; c.close(); }
-  if (rxCall) { const c = rxCall; rxCall = null; c.close(); }
-
-  const conn = rxPeer.connect(salaAtual, { reliable: true });
+  const conn = rxPeer.connect(salaAtual, { reliable: true, serialization: "json" });
   rxConn = conn;
 
   conn.on("open", () => {
     if (conn !== rxConn) return;
     setRxOverlay("Transmissor encontrado.\nCarregando o vídeo...");
-    rxVideoTimer = setTimeout(() => {
-      if (conn === rxConn && !rxAoVivo) {
-        setRxOverlay("O vídeo não chegou (a rede pode estar bloqueando).\nTentando de novo...");
-        agendarTentativa();
-      }
-    }, VIDEO_WAIT_MS);
+    esperarVideo(conn);
   });
 
-  conn.on("close", () => { if (conn === rxConn) perdeuTransmissao(); });
-  conn.on("error", () => { if (conn === rxConn) perdeuTransmissao(); });
+  conn.on("data", (msg) => {
+    if (conn !== rxConn || !msg || typeof msg !== "object") return;
+    tratarMensagemRx(conn, msg);
+  });
+
+  conn.on("close", () => { if (conn === rxConn) { rxConn = null; pararGpsRx(); perdeuTransmissao(); } });
+  conn.on("error", () => { if (conn === rxConn) { rxConn = null; pararGpsRx(); perdeuTransmissao(); } });
+}
+
+function esperarVideo(conn) {
+  clearTimeout(rxVideoTimer);
+  rxVideoTimer = setTimeout(() => {
+    if (conn === rxConn && !rxAoVivo && !rxBloqueado) {
+      setRxOverlay("O vídeo não chegou (a rede pode estar bloqueando).\nTentando de novo...");
+      agendarTentativa();
+    }
+  }, VIDEO_WAIT_MS);
+}
+
+function tratarMensagemRx(conn, msg) {
+  switch (msg.tipo) {
+    case "exigeGps":
+      clearTimeout(rxVideoTimer);
+      setRxOverlay("📍 Esta transmissão só pode ser vista dentro da área autorizada.\nVerificando sua localização...\n\n(Permita o acesso à localização quando o navegador pedir.)");
+      iniciarGpsRx(conn, msg);
+      break;
+
+    case "bloqueado":
+      clearTimeout(rxVideoTimer);
+      clearTimeout(rxRetryTimer); // continua conectado, só sem vídeo
+      rxBloqueado = true;
+      rxAoVivo = false;
+      $("#rx-video").srcObject = null;
+      resetZoom();
+      setStatus("bloqueado", "err");
+      setRxOverlay("⛔ " + msg.motivo + "\n\nO vídeo volta sozinho quando você estiver dentro da área.");
+      break;
+
+    case "liberado":
+      rxBloqueado = false;
+      if (!rxAoVivo) {
+        setRxOverlay("✅ Localização confirmada.\nCarregando o vídeo...");
+        esperarVideo(conn);
+      }
+      break;
+  }
+}
+
+function iniciarGpsRx(conn, cfg) {
+  pararGpsRx();
+
+  if (!("geolocation" in navigator)) {
+    conn.send({ tipo: "gpsErro", motivo: "aparelho sem GPS/localização" });
+    return;
+  }
+
+  const enviar = () => {
+    if (conn !== rxConn || !conn.open) return;
+    if (!rxUltimaPos) return;
+    const c = rxUltimaPos.coords;
+    conn.send({
+      tipo: "pos",
+      lat: c.latitude,
+      lng: c.longitude,
+      precisao: c.accuracy,
+      idadeMs: Date.now() - rxUltimaPos.timestamp,
+    });
+  };
+
+  rxGpsWatch = navigator.geolocation.watchPosition(
+    (pos) => { rxUltimaPos = pos; enviar(); },
+    (err) => {
+      const motivos = {
+        1: "permissão de localização negada",
+        2: "localização indisponível (ligue o GPS)",
+        3: "GPS demorou para responder",
+      };
+      const motivo = motivos[err.code] || "erro de GPS";
+      if (conn === rxConn && conn.open) conn.send({ tipo: "gpsErro", motivo });
+      if (err.code === 1) {
+        rxBloqueado = true;
+        setStatus("bloqueado", "err");
+        setRxOverlay(
+          "⛔ Sem permissão de localização.\n\n" +
+          "Toque no cadeado ao lado do endereço → Permissões → Localização → Permitir, e recarregue a página.\n" +
+          "Confira também se a localização do celular está ligada."
+        );
+      }
+    },
+    { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 }
+  );
+
+  // reenvia periodicamente (mostra que continua ativo)
+  rxGpsTimer = setInterval(enviar, (cfg && cfg.intervaloMs) || GPS.INTERVALO_MS);
+}
+
+function pararGpsRx() {
+  if (rxGpsWatch !== null) {
+    navigator.geolocation.clearWatch(rxGpsWatch);
+    rxGpsWatch = null;
+  }
+  clearInterval(rxGpsTimer);
+  rxGpsTimer = null;
+  rxUltimaPos = null;
 }
 
 function perdeuTransmissao() {
   if (!rxAtivo) return;
   rxAoVivo = false;
+  rxBloqueado = false;
   $("#rx-video").srcObject = null;
   resetZoom();
   setStatus("aguardando", "warn");
@@ -259,30 +416,34 @@ function agendarTentativa() {
 let txAtivo = false;
 let txPeer = null;
 let txStream = null;
-let txViewers = new Map(); // peerId -> { conn, call }
+let txViewers = new Map(); // peerId -> entry
 let txRetryTimer = null;
+let txWatchdog = null;
 let txTentativasId = 0;
 let txAbriuSala = false;
+let txArea = { pontos: [], origem: "" };
 let wakeLock = null;
 
 function logTx(msg) {
   $("#tx-log").textContent = msg;
 }
 
+function gpsAtivoNoTx() {
+  return GPS.ATIVO && txArea.pontos.length >= 3;
+}
+
 async function virarTransmissor() {
-  // pega o nome que está no campo (caso tenha digitado e não clicado em Conectar)
   const digitada = $("#rx-sala-input").value.trim();
   if (digitada && digitada !== salaAtual) {
     salaAtual = digitada;
     history.replaceState(null, "", linkDaSala(salaAtual));
   }
 
-  if (rxAoVivo) {
+  if (rxAoVivo || rxBloqueado || (rxConn && rxConn.open)) {
     logRx('Já tem alguém transmitindo na sala "' + salaAtual + '". Peça para ele parar ou use outro nome de sala.');
     return;
   }
 
-  // celular / navegador sem suporte a captura de tela
   if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
     const msg = !window.isSecureContext
       ? "A página não está em HTTPS — abra pelo link https:// do GitHub Pages."
@@ -292,7 +453,6 @@ async function virarTransmissor() {
     return;
   }
 
-  // pede a tela ANTES de sair do modo receptor (precisa ser no clique)
   logRx("Abrindo a janela de escolha da tela...");
   let stream;
   try {
@@ -302,15 +462,12 @@ async function virarTransmissor() {
     });
   } catch (err) {
     if (err.name === "NotAllowedError" || err.name === "AbortError") {
-      // usuário cancelou OU permissão bloqueada → tenta explicar
-      const msg =
+      logRx(
         "A captura de tela foi cancelada ou bloqueada (" + err.name + ").\n" +
-        "Se você não cancelou: clique no cadeado ao lado do endereço → Configurações do site → permita 'Compartilhar tela'. " +
-        "No Mac, libere o navegador em Ajustes do Sistema → Privacidade → Gravação de Tela.";
-      logRx(msg);
+        "Se você não cancelou: clique no cadeado ao lado do endereço → Configurações do site → permita 'Compartilhar tela'."
+      );
       return;
     }
-    // outros erros: tenta de novo só com vídeo (alguns PCs falham ao capturar áudio)
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
     } catch (err2) {
@@ -328,7 +485,8 @@ async function virarTransmissor() {
   txAtivo = true;
   txTentativasId = 0;
   txAbriuSala = false;
-  txStream.getVideoTracks()[0].addEventListener("ended", pararTransmissor);
+  txArea = areaDoTransmissor();
+  txStream.getVideoTracks()[0].addEventListener("ended", () => pararTransmissor());
 
   mostrarTela("tx");
   $("#tx-sala-nome").textContent = salaAtual;
@@ -339,10 +497,29 @@ async function virarTransmissor() {
     "https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=" +
     encodeURIComponent(link);
   logTx("");
-  atualizarContagem();
+  mostrarInfoArea();
+  atualizarListaReceptores();
 
   pedirWakeLock();
+  clearInterval(txWatchdog);
+  txWatchdog = setInterval(verificarReceptoresParados, 2000);
   criarTxPeer();
+}
+
+function mostrarInfoArea() {
+  const el = $("#tx-area-info");
+  if (!GPS.ATIVO) {
+    el.textContent = "📍 Restrição por GPS: desligada (config.js → GPS.ATIVO = false).";
+    el.className = "area-info area-off";
+  } else if (txArea.pontos.length < 3) {
+    el.textContent = "📍 Restrição por GPS: área não definida — qualquer um pode assistir. Marque a área no editor.";
+    el.className = "area-info area-warn";
+  } else {
+    el.textContent =
+      "📍 Restrição por GPS: ativa — área com " + txArea.pontos.length + " pontos (" + txArea.origem + "), " +
+      "precisão mínima ±" + GPS.PRECISAO_MAX_M + " m.";
+    el.className = "area-info area-on";
+  }
 }
 
 function criarTxPeer() {
@@ -361,29 +538,45 @@ function criarTxPeer() {
     logTx('Sala "' + salaAtual + '" no ar. Aguardando receptores...');
   });
 
-  // receptor abre canal de dados → transmissor liga mandando a tela
   peer.on("connection", (conn) => {
     conn.on("open", () => {
       if (!txAtivo || !txStream || peer !== txPeer) return;
 
       const antigo = txViewers.get(conn.peer);
-      if (antigo) { antigo.call.close(); antigo.conn.close(); }
+      if (antigo) removerReceptor(antigo);
 
-      const call = peer.call(conn.peer, txStream);
-      const entry = { conn, call };
-      txViewers.set(conn.peer, entry);
-      atualizarContagem();
-
-      const remover = () => {
-        if (txViewers.get(conn.peer) === entry) {
-          txViewers.delete(conn.peer);
-          atualizarContagem();
-        }
+      const entry = {
+        id: conn.peer,
+        conn,
+        call: null,
+        estado: "aguardando GPS",
+        detalhe: "",
+        ultimaMsg: Date.now(),
       };
-      call.on("close", remover);
-      call.on("error", remover);
-      conn.on("close", () => { call.close(); remover(); });
-      conn.on("error", () => { call.close(); remover(); });
+      txViewers.set(conn.peer, entry);
+
+      if (gpsAtivoNoTx()) {
+        conn.send({ tipo: "exigeGps", intervaloMs: GPS.INTERVALO_MS, precisaoMaxM: GPS.PRECISAO_MAX_M });
+      } else {
+        liberarReceptor(entry);
+      }
+      atualizarListaReceptores();
+    });
+
+    conn.on("data", (msg) => {
+      const entry = txViewers.get(conn.peer);
+      if (!entry || entry.conn !== conn || !msg || typeof msg !== "object") return;
+      if (msg.tipo === "pos") avaliarPosicao(entry, msg);
+      else if (msg.tipo === "gpsErro") bloquearReceptor(entry, "Sem GPS: " + msg.motivo + ".", "sem GPS");
+    });
+
+    conn.on("close", () => {
+      const entry = txViewers.get(conn.peer);
+      if (entry && entry.conn === conn) removerReceptor(entry);
+    });
+    conn.on("error", () => {
+      const entry = txViewers.get(conn.peer);
+      if (entry && entry.conn === conn) removerReceptor(entry);
     });
   });
 
@@ -422,21 +615,117 @@ function criarTxPeer() {
     setStatus("tentando...", "warn");
     txPeer = null;
     peer.destroy();
-    txViewers.clear();
-    atualizarContagem();
+    txViewers.forEach(removerReceptor);
     txRetryTimer = setTimeout(criarTxPeer, RETRY_MS);
   });
 }
 
-function atualizarContagem() {
-  $("#tx-viewer-count").textContent = String(txViewers.size);
+function avaliarPosicao(entry, msg) {
+  entry.ultimaMsg = Date.now();
+  const lat = Number(msg.lat), lng = Number(msg.lng);
+  const precisao = Math.round(Number(msg.precisao));
+  const idade = Number(msg.idadeMs) || 0;
+
+  if (!isFinite(lat) || !isFinite(lng)) {
+    bloquearReceptor(entry, "Posição inválida.", "posição inválida");
+    return;
+  }
+  if (idade > GPS.TIMEOUT_MS) {
+    bloquearReceptor(entry, "Localização desatualizada. Deixe a página aberta na tela.", "posição antiga");
+    return;
+  }
+  if (!(precisao <= GPS.PRECISAO_MAX_M)) {
+    bloquearReceptor(
+      entry,
+      "Sinal de GPS fraco (±" + precisao + " m). Vá para um lugar mais aberto ou ative a 'localização precisa'.",
+      "GPS fraco ±" + precisao + " m"
+    );
+    return;
+  }
+  if (!dentroDoPoligono(lat, lng, txArea.pontos)) {
+    const d = Math.round(distanciaAteBorda(lat, lng, txArea.pontos));
+    bloquearReceptor(entry, "Você está fora da área autorizada (≈" + d + " m da borda).", "fora (" + d + " m)");
+    return;
+  }
+
+  entry.detalhe = "dentro ±" + precisao + " m";
+  liberarReceptor(entry);
+}
+
+function liberarReceptor(entry) {
+  if (!txAtivo || !txPeer || !txStream) return;
+  const estavaLiberado = entry.estado === "assistindo";
+  entry.estado = "assistindo";
+
+  if (!entry.call) {
+    if (entry.conn.open) entry.conn.send({ tipo: "liberado" });
+    const call = txPeer.call(entry.id, txStream);
+    entry.call = call;
+    const fim = () => {
+      if (entry.call === call) {
+        entry.call = null;
+        if (entry.estado === "assistindo") entry.estado = "reconectando";
+        atualizarListaReceptores();
+      }
+    };
+    call.on("close", fim);
+    call.on("error", fim);
+  } else if (!estavaLiberado && entry.conn.open) {
+    entry.conn.send({ tipo: "liberado" });
+  }
+  atualizarListaReceptores();
+}
+
+function bloquearReceptor(entry, motivo, resumo) {
+  entry.estado = "bloqueado";
+  entry.detalhe = resumo;
+  if (entry.conn.open) entry.conn.send({ tipo: "bloqueado", motivo });
+  if (entry.call) {
+    const c = entry.call;
+    entry.call = null;
+    c.close();
+  }
+  atualizarListaReceptores();
+}
+
+function removerReceptor(entry) {
+  if (entry.call) { const c = entry.call; entry.call = null; c.close(); }
+  if (entry.conn.open) entry.conn.close();
+  if (txViewers.get(entry.id) === entry) txViewers.delete(entry.id);
+  atualizarListaReceptores();
+}
+
+// receptor parou de mandar posição (fechou o app, tela apagou, tirou o GPS)
+function verificarReceptoresParados() {
+  if (!gpsAtivoNoTx()) return;
+  const agora = Date.now();
+  txViewers.forEach((entry) => {
+    if (agora - entry.ultimaMsg > GPS.TIMEOUT_MS && entry.estado !== "bloqueado") {
+      bloquearReceptor(entry, "Sem atualização da localização. Mantenha a página aberta e o GPS ligado.", "sem posição");
+    }
+  });
+}
+
+function atualizarListaReceptores() {
+  const assistindo = [...txViewers.values()].filter((e) => e.estado === "assistindo").length;
+  $("#tx-viewer-count").textContent = assistindo + " assistindo / " + txViewers.size + " conectados";
+
+  const ul = $("#tx-viewer-list");
+  ul.innerHTML = "";
+  txViewers.forEach((e) => {
+    const li = document.createElement("li");
+    const icone = e.estado === "assistindo" ? "🟢" : e.estado === "bloqueado" ? "🔴" : "🟡";
+    li.textContent = icone + " " + e.id.slice(0, 6) + " — " + e.estado + (e.detalhe ? " (" + e.detalhe + ")" : "");
+    ul.appendChild(li);
+  });
 }
 
 function pararTransmissor(mensagem) {
   if (!txAtivo) return;
   txAtivo = false;
   clearTimeout(txRetryTimer);
-  txViewers.forEach((e) => { e.call.close(); e.conn.close(); });
+  clearInterval(txWatchdog);
+  txViewers.forEach(removerReceptor);
   txViewers.clear();
   if (txStream) {
     txStream.getTracks().forEach((t) => t.stop());
@@ -446,7 +735,6 @@ function pararTransmissor(mensagem) {
   $("#tx-preview").srcObject = null;
   liberarWakeLock();
 
-  // volta a ser receptor da mesma sala
   iniciarReceptor();
   logRx(typeof mensagem === "string" ? mensagem : "Você parou de transmitir.");
 }
@@ -464,7 +752,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 /* ============================================================
-   BOTÕES (ligados uma vez só)
+   BOTÕES
    ============================================================ */
 
 $("#rx-sala-form").addEventListener("submit", (ev) => {
@@ -506,9 +794,9 @@ const ZOOM_MAX = 6;
 const ZOOM_DUPLO_TOQUE = 2.5;
 
 const zoom = { s: 1, x: 0, y: 0 };
-const ponteiros = new Map(); // pointerId -> {x, y}
-let pinca = null;            // estado da pinça em andamento
-let arrasto = null;          // estado do arrasto com 1 dedo
+const ponteiros = new Map();
+let pinca = null;
+let arrasto = null;
 let ultimoToque = { t: 0, x: 0, y: 0 };
 
 const zoomWrap = $("#rx-video-wrap");
@@ -530,9 +818,8 @@ function aplicarZoom(suave) {
   $("#btn-rx-zoom-reset").classList.toggle("hidden", zoom.s <= 1.01);
 }
 
-// zoom mantendo fixo o ponto (px, py) da tela, relativo ao wrap
 function zoomNoPonto(novaEscala, px, py, suave) {
-  const cx = (px - zoom.x) / zoom.s; // ponto no conteúdo
+  const cx = (px - zoom.x) / zoom.s;
   const cy = (py - zoom.y) / zoom.s;
   zoom.s = Math.min(ZOOM_MAX, Math.max(1, novaEscala));
   zoom.x = px - cx * zoom.s;
@@ -549,12 +836,11 @@ function pontoRelativo(ev) {
   const r = zoomWrap.getBoundingClientRect();
   return { x: ev.clientX - r.left, y: ev.clientY - r.top };
 }
-
 function distancia(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
 function meio(a, b) { return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
 
 zoomWrap.addEventListener("pointerdown", (ev) => {
-  if (!rxAoVivo) return; // não atrapalha o botão do overlay
+  if (!rxAoVivo) return;
   zoomWrap.setPointerCapture(ev.pointerId);
   ponteiros.set(ev.pointerId, pontoRelativo(ev));
 
@@ -576,41 +862,37 @@ zoomWrap.addEventListener("pointermove", (ev) => {
     const [a, b] = [...ponteiros.values()];
     const m = meio(a, b);
     const novaEscala = Math.min(ZOOM_MAX, Math.max(1, pinca.s * distancia(a, b) / pinca.dist));
-    // ponto do conteúdo que estava sob o meio da pinça no começo
     const cx = (pinca.meio.x - pinca.x) / pinca.s;
     const cy = (pinca.meio.y - pinca.y) / pinca.s;
     zoom.s = novaEscala;
     zoom.x = m.x - cx * novaEscala;
     zoom.y = m.y - cy * novaEscala;
     aplicarZoom(false);
-  } else if (arrasto && zoom.s > 1) {
-    const p = pontoRelativo(ev);
-    if (Math.abs(p.x - arrasto.px) + Math.abs(p.y - arrasto.py) > 4) arrasto.moveu = true;
-    zoom.x = arrasto.x + (p.x - arrasto.px);
-    zoom.y = arrasto.y + (p.y - arrasto.py);
-    aplicarZoom(false);
   } else if (arrasto) {
     const p = pontoRelativo(ev);
     if (Math.abs(p.x - arrasto.px) + Math.abs(p.y - arrasto.py) > 4) arrasto.moveu = true;
+    if (zoom.s > 1) {
+      zoom.x = arrasto.x + (p.x - arrasto.px);
+      zoom.y = arrasto.y + (p.y - arrasto.py);
+      aplicarZoom(false);
+    }
   }
 });
 
 function soltarPonteiro(ev) {
   if (!ponteiros.has(ev.pointerId)) return;
-  const eraArrastoSemMover = ponteiros.size === 1 && arrasto && !arrasto.moveu && !pinca;
+  const eraToqueSimples = ponteiros.size === 1 && arrasto && !arrasto.moveu && !pinca;
   ponteiros.delete(ev.pointerId);
 
   if (ponteiros.size < 2) pinca = null;
   if (ponteiros.size === 1) {
-    // sobrou um dedo depois da pinça → continua arrastando a partir dele
     const p = [...ponteiros.values()][0];
     arrasto = { px: p.x, py: p.y, x: zoom.x, y: zoom.y, moveu: true };
   } else if (ponteiros.size === 0) {
     arrasto = null;
   }
 
-  // dois toques rápidos no mesmo lugar → aproxima / volta
-  if (eraArrastoSemMover && ev.type === "pointerup") {
+  if (eraToqueSimples && ev.type === "pointerup") {
     const p = pontoRelativo(ev);
     const agora = Date.now();
     if (agora - ultimoToque.t < 300 &&
@@ -626,7 +908,6 @@ function soltarPonteiro(ev) {
 zoomWrap.addEventListener("pointerup", soltarPonteiro);
 zoomWrap.addEventListener("pointercancel", soltarPonteiro);
 
-// rodinha do mouse no PC
 zoomWrap.addEventListener("wheel", (ev) => {
   if (!rxAoVivo) return;
   ev.preventDefault();
@@ -635,8 +916,6 @@ zoomWrap.addEventListener("wheel", (ev) => {
 }, { passive: false });
 
 $("#btn-rx-zoom-reset").addEventListener("click", resetZoom);
-
-// ao girar o celular / entrar em tela cheia, reajusta os limites
 window.addEventListener("resize", () => aplicarZoom(false));
 document.addEventListener("fullscreenchange", () => resetZoom());
 
@@ -653,6 +932,7 @@ document.addEventListener("fullscreenchange", () => resetZoom());
 window.addEventListener("beforeunload", () => {
   rxAtivo = false;
   txAtivo = false;
+  pararGpsRx();
   if (txPeer) txPeer.destroy();
   if (rxPeer) rxPeer.destroy();
 });

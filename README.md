@@ -23,6 +23,26 @@ Um link só para todos: `https://SEU-USUARIO.github.io/SEU-REPOSITORIO/`
 - O nome fixo da sala fica na constante `SALA_PADRAO` no topo do `app.js` — use algo pouco óbvio, porque o servidor de sinalização do PeerJS é público.
 - Outra sala por link: `...?id=nome-da-sala`.
 
+## Restrição por área (GPS)
+
+O vídeo só é enviado para receptores **dentro da área permitida** (ex: dentro da indústria).
+
+1. Abra `area.html` (ou o link "🗺️ Marcar / editar a área permitida" na tela do transmissor).
+2. Na vista de satélite, clique nos cantos da área, um em seguida do outro. Ou vá ao local com o celular, ande pelo perímetro e toque em **"📍 Adicionar minha posição atual"** em cada canto.
+3. Salve de um destes jeitos:
+   - **"💾 Usar neste navegador"**: vale só para o PC transmissor onde você salvou.
+   - **"📋 Copiar código"** e colar no `config.js`, no lugar de `AREA: [],`. Depois faça o push no GitHub. Assim vale para qualquer PC que transmitir.
+4. Use **"📡 Estou dentro da área?"** para testar com o celular no local.
+
+Como funciona: o receptor manda a posição do GPS a cada 5 s. O transmissor confere se o ponto está dentro do polígono e se a precisão é melhor que `PRECISAO_MAX_M`. Se estiver fora, com GPS fraco ou sem enviar posição há mais de 20 s, o vídeo é cortado. Quando a posição volta a ficar válida, o vídeo volta sozinho. A tela do transmissor mostra o status de cada receptor (🟢 assistindo / 🔴 bloqueado / 🟡 aguardando GPS).
+
+Ajustes no `config.js`: `GPS.ATIVO`, `GPS.AREA`, `GPS.PRECISAO_MAX_M`, `GPS.INTERVALO_MS`, `GPS.TIMEOUT_MS`.
+
+**Limitações:**
+- **PCs como receptores** normalmente não têm GPS. A localização deles vem do Wi-Fi/IP, com precisão ruim, e por isso costumam ser bloqueados. Se precisar, aumente `PRECISAO_MAX_M` (ao custo de aceitar leituras menos precisas).
+- O celular precisa manter a página aberta na tela. Com a tela apagada, o GPS para e o vídeo é cortado até a pessoa voltar.
+- **Não é uma barreira de segurança forte.** A verificação roda no navegador, e o GPS pode ser falsificado com apps de "localização falsa" ou por alguém que saiba mexer no código da página. Serve para impedir o uso casual fora da área. Para conteúdo sigiloso, combine com controle de rede (por exemplo, só funcionar na Wi-Fi interna) ou com login.
+
 ## Publicar no GitHub Pages
 
 ```bash

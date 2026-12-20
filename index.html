@@ -5,7 +5,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Transmissão de Tela</title>
-<link rel="stylesheet" href="style.css?v=202612201334">
+<link rel="stylesheet" href="style.css?v=202612201402">
 </head>
 <body>
 
@@ -64,7 +64,11 @@
 
       <video id="tx-preview" autoplay muted playsinline></video>
 
-      <p>Receptores conectados: <strong id="tx-viewer-count">0</strong></p>
+      <p id="tx-area-info" class="area-info"></p>
+      <p class="hint"><a href="area.html" target="_blank">🗺️ Marcar / editar a área permitida</a> (depois pare e inicie a transmissão de novo)</p>
+
+      <p>Receptores: <strong id="tx-viewer-count">0</strong></p>
+      <ul id="tx-viewer-list" class="viewer-list"></ul>
       <p class="hint">Deixe esta aba aberta. Pode minimizar o navegador e usar o programa normalmente.</p>
       <button id="btn-tx-stop" class="btn btn-danger">⏹️ Parar transmissão</button>
 
@@ -73,7 +77,8 @@
   </section>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="app.js?v=202612201334"></script>
-  <footer class="versao">versão 202612201334</footer>
+  <script src="config.js?v=202612201402"></script>
+  <script src="app.js?v=202612201402"></script>
+  <footer class="versao">versão 202612201402</footer>
 </body>
 </html>
