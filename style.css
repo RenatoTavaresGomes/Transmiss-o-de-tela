@@ -1,0 +1,233 @@
+:root {
+  --bg: #0f1115;
+  --panel: #171a21;
+  --panel-2: #1f232c;
+  --border: #2a2f3a;
+  --text: #e8eaed;
+  --text-dim: #9aa1ac;
+  --accent: #3b82f6;
+  --accent-dark: #2563eb;
+  --danger: #e5484d;
+  --ok: #2fb866;
+  --radius: 12px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: linear-gradient(180deg, #0f1115 0%, #121520 100%);
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.topbar {
+  width: 100%;
+  max-width: 900px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 16px 8px;
+}
+
+.topbar h1 {
+  font-size: 1.3rem;
+  margin: 0;
+}
+
+.badge {
+  font-size: 0.78rem;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text-dim);
+}
+.badge-off { color: var(--text-dim); }
+.badge-ok { color: #0d1a12; background: var(--ok); border-color: var(--ok); font-weight: 600; }
+.badge-warn { color: #241b05; background: #e2a33d; border-color: #e2a33d; font-weight: 600; }
+.badge-err { color: #2a0b0c; background: var(--danger); border-color: var(--danger); font-weight: 600; }
+
+.screen {
+  width: 100%;
+  max-width: 900px;
+  padding: 16px;
+  display: flex;
+  justify-content: center;
+}
+.hidden { display: none !important; }
+
+.card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+}
+.card-wide { max-width: 760px; }
+
+.card h2 {
+  margin-top: 0;
+}
+
+.subtitle {
+  color: var(--text-dim);
+  font-size: 0.95rem;
+}
+
+.choice-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 20px;
+}
+
+label {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--text-dim);
+  margin: 14px 0 6px;
+}
+
+input[type="text"] {
+  flex: 1;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 0.95rem;
+}
+input[type="text"]:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.id-row {
+  display: flex;
+  gap: 8px;
+}
+
+.btn {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 10px 16px;
+  font-size: 0.95rem;
+  transition: filter 0.1s ease;
+}
+.btn:hover { filter: brightness(1.15); }
+.btn:active { filter: brightness(0.9); }
+
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent-dark);
+  color: #fff;
+  font-weight: 600;
+}
+.btn-secondary {
+  background: var(--panel-2);
+  border-color: var(--border);
+}
+.btn-danger {
+  background: var(--danger);
+  border-color: #b5262b;
+  color: #fff;
+}
+.btn-ghost {
+  background: transparent;
+}
+.btn-lg {
+  padding: 16px;
+  width: 100%;
+  line-height: 1.4;
+}
+.btn-lg small {
+  font-weight: 400;
+  color: inherit;
+  opacity: 0.85;
+}
+
+.share-box {
+  margin: 12px 0 18px;
+  padding: 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.qr-img {
+  margin-top: 10px;
+  width: 130px;
+  height: 130px;
+  border-radius: 8px;
+  background: #fff;
+  padding: 6px;
+}
+
+video {
+  width: 100%;
+  border-radius: 8px;
+  background: #000;
+  display: block;
+}
+
+#tx-preview {
+  max-height: 220px;
+  object-fit: contain;
+  margin-bottom: 12px;
+}
+
+#rx-video-wrap {
+  position: relative;
+  margin-top: 8px;
+}
+
+#rx-video {
+  min-height: 260px;
+}
+
+.rx-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0,0,0,0.55);
+  border-radius: 8px;
+  color: var(--text-dim);
+  font-size: 0.95rem;
+  text-align: center;
+  padding: 20px;
+}
+
+.rx-controls {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.log {
+  margin-top: 14px;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  white-space: pre-line;
+  min-height: 1.2em;
+}
+
+.back-btn {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+}
+
+@media (max-width: 500px) {
+  .card { padding: 18px; }
+}
