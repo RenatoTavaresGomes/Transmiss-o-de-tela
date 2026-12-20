@@ -3,29 +3,34 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Área permitida — Transmissão de Tela</title>
+<title>Área autorizada · Overview da Planta · Vale</title>
+<meta name="theme-color" content="#005f5c">
+<link rel="icon" href="logo-vale.png" type="image/png">
+<link rel="apple-touch-icon" href="logo-vale.png">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="style.css?v=202612201402">
+<link rel="stylesheet" href="style.css?v=202612201753">
 <style>
-  body { align-items: stretch; }
   .area-layout {
     display: grid;
     grid-template-columns: 1fr 340px;
     gap: 14px;
-    padding: 0 16px 16px;
+    padding: 16px;
     width: 100%;
     max-width: 1400px;
     margin: 0 auto;
   }
   #mapa {
-    height: calc(100vh - 110px);
+    height: calc(100dvh - 100px);
     min-height: 420px;
     border-radius: 12px;
     border: 1px solid var(--border);
   }
   .painel { display: flex; flex-direction: column; gap: 10px; }
   .painel .card { max-width: none; padding: 16px; }
-  .painel h3 { margin: 0 0 8px; font-size: 1rem; }
+  .painel h3 {
+    margin: 0 0 8px; font-size: 0.78rem; font-weight: 700; color: var(--verde-escuro);
+    text-transform: uppercase; letter-spacing: 0.08em;
+  }
   .painel .btn { width: 100%; margin-top: 6px; }
   .linha-btn { display: flex; gap: 6px; }
   .linha-btn .btn { flex: 1; }
@@ -43,10 +48,12 @@
   }
   .medidas { font-size: 0.85rem; color: var(--text-dim); }
   .resultado { font-size: 0.85rem; margin-top: 8px; white-space: pre-line; }
-  .ok { color: #8fe0ad; }
-  .ruim { color: #ff8a8d; }
+  .resultado:empty { display: none; }
+  .resultado { padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
+  .ok { color: #17663b; background: var(--ok-bg); border-color: #bfe5cf; }
+  .ruim { color: var(--danger); background: var(--danger-bg); border-color: #f0c4c4; }
   .num-vertice {
-    background: #3b82f6; color: #fff; border: 2px solid #fff;
+    background: #007e7a; color: #fff; border: 2px solid #ecb11f;
     border-radius: 50%; width: 22px; height: 22px; line-height: 18px;
     text-align: center; font-size: 11px; font-weight: 700;
     box-shadow: 0 1px 4px rgba(0,0,0,.5);
@@ -59,9 +66,21 @@
 </head>
 <body>
 
-  <header class="topbar" style="max-width:1400px">
-    <h1>🗺️ Área permitida</h1>
-    <a href="./" class="btn btn-ghost">← Voltar à transmissão</a>
+  <header class="topbar">
+    <div class="topbar-inner" style="max-width:1400px">
+      <a class="brand" href="./">
+        <span class="brand-logo-box sem-fundo"><img class="brand-logo" src="logo-vale-branco.png" alt="Vale" onerror="this.parentNode.remove(); document.getElementById('brand-nome').classList.remove('hidden');"></span>
+        <span id="brand-nome" class="brand-nome hidden">Vale</span>
+        <span class="brand-sep"></span>
+        <span class="brand-titulo">
+          <strong>Área autorizada</strong>
+          <span>Overview da Planta</span>
+        </span>
+      </a>
+      <div class="topbar-fim">
+        <a href="./" class="btn btn-topo">← Voltar</a>
+      </div>
+    </div>
   </header>
 
   <div class="area-layout">
@@ -69,16 +88,16 @@
 
     <div class="painel">
       <div class="card">
-        <h3>1. Marque os cantos da área</h3>
+        <h3>1 · Marque os cantos da área</h3>
         <p class="hint" style="margin-top:0">
           Clique no mapa para adicionar cada canto, em sequência, contornando a indústria.
           Arraste um ponto para ajustar. Clique num ponto para removê-lo.
         </p>
         <div class="linha-btn">
-          <button id="btn-desfazer" class="btn btn-secondary">↶ Desfazer</button>
-          <button id="btn-limpar" class="btn btn-secondary">🗑️ Limpar</button>
+          <button id="btn-desfazer" class="btn btn-secondary">Desfazer</button>
+          <button id="btn-limpar" class="btn btn-secondary">Limpar</button>
         </div>
-        <button id="btn-minha-pos-add" class="btn btn-secondary">📍 Adicionar minha posição atual</button>
+        <button id="btn-minha-pos-add" class="btn btn-secondary">Adicionar minha posição atual</button>
         <p class="hint">Com o celular: ande pelo perímetro e toque nesse botão em cada canto.</p>
         <p id="medidas" class="medidas"></p>
       </div>
@@ -89,29 +108,29 @@
           <input id="ir-coord" type="text" placeholder="-20.2856, -40.2420  (cole do Google Maps)">
           <button class="btn btn-primary" type="submit">Ir</button>
         </form>
-        <button id="btn-ir-minha" class="btn btn-ghost">🎯 Centralizar na minha posição</button>
+        <button id="btn-ir-minha" class="btn btn-ghost">Centralizar na minha posição</button>
       </div>
 
       <div class="card">
-        <h3>2. Salvar a área</h3>
-        <button id="btn-salvar-local" class="btn btn-primary">💾 Usar neste navegador (PC transmissor)</button>
+        <h3>2 · Salve a área</h3>
+        <button id="btn-salvar-local" class="btn btn-primary">Salvar neste navegador (PC transmissor)</button>
         <button id="btn-apagar-local" class="btn btn-ghost">Apagar a área salva neste navegador</button>
         <p class="hint">Vale só para o navegador deste PC. Para valer em qualquer PC que transmitir, copie o código abaixo para o <strong>config.js</strong> (campo <code>AREA</code>) e faça o push no GitHub.</p>
         <textarea id="codigo" readonly></textarea>
-        <button id="btn-copiar" class="btn btn-secondary">📋 Copiar código</button>
+        <button id="btn-copiar" class="btn btn-secondary">Copiar código</button>
         <p id="msg-salvar" class="resultado"></p>
       </div>
 
       <div class="card">
-        <h3>3. Testar</h3>
-        <button id="btn-testar" class="btn btn-secondary">📡 Estou dentro da área?</button>
+        <h3>3 · Teste no local</h3>
+        <button id="btn-testar" class="btn btn-amarelo">Estou dentro da área?</button>
         <p id="resultado-teste" class="resultado"></p>
       </div>
     </div>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="config.js?v=202612201402"></script>
+  <script src="config.js?v=202612201753"></script>
   <script>
   /* ============================================================
      Editor da área permitida (polígono lat/lng)
@@ -135,7 +154,7 @@
   let pontos = []; // [[lat, lng], ...]
   let marcadores = [];
   const poligono = L.polygon([], {
-    color: "#3b82f6", weight: 3, fillColor: "#3b82f6", fillOpacity: 0.2,
+    color: "#ecb11f", weight: 3, fillColor: "#007e7a", fillOpacity: 0.25,
   }).addTo(mapa);
   let marcadorEu = null;
   let circuloEu = null;
@@ -246,7 +265,7 @@
 
   $("#btn-minha-pos-add").addEventListener("click", async () => {
     const btn = $("#btn-minha-pos-add");
-    btn.disabled = true; btn.textContent = "📍 Lendo GPS...";
+    btn.disabled = true; btn.textContent = "Lendo GPS...";
     try {
       const pos = await lerGps();
       const ll = mostrarEu(pos);
@@ -258,7 +277,7 @@
     } catch (e) {
       alert(erroGps(e));
     } finally {
-      btn.disabled = false; btn.textContent = "📍 Adicionar minha posição atual";
+      btn.disabled = false; btn.textContent = "Adicionar minha posição atual";
     }
   });
 

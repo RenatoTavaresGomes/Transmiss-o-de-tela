@@ -123,19 +123,34 @@ function logRx(msg) {
   $("#rx-log").textContent = msg;
 }
 
-function setRxOverlay(text, mostrarBotaoTx) {
-  if (text) {
-    $("#rx-overlay-text").textContent = text;
-    $("#btn-overlay-tx").classList.toggle("hidden", !mostrarBotaoTx);
-    $("#rx-overlay").classList.remove("hidden");
-  } else {
-    $("#rx-overlay").classList.add("hidden");
+// pode transmitir só quem é PC com captura de tela (celular não suporta)
+const PODE_TRANSMITIR =
+  !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) &&
+  !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+// tipo: "load" (carregando) | "wait" (aguardando) | "gps" | "block" (bloqueado)
+function setRxOverlay(text, mostrarBotaoTx, tipo) {
+  const overlay = $("#rx-overlay");
+  if (!text) {
+    overlay.classList.add("hidden");
+    return;
   }
+  const [titulo, ...resto] = text.split("\n");
+  $("#rx-overlay-titulo").textContent = titulo;
+  $("#rx-overlay-text").textContent = resto.join("\n").trim();
+  overlay.dataset.tipo = tipo || "load";
+  $("#btn-overlay-tx").classList.toggle("hidden", !(mostrarBotaoTx && PODE_TRANSMITIR));
+  overlay.classList.remove("hidden");
+}
+
+function atualizarChipSala() {
+  $("#sala-chip-nome").textContent = salaAtual === SALA_PADRAO ? "principal" : salaAtual;
 }
 
 function iniciarReceptor() {
   mostrarTela("rx");
   $("#rx-sala-input").value = salaAtual;
+  atualizarChipSala();
   rxAtivo = true;
   rxAoVivo = false;
   rxBloqueado = false;
@@ -173,7 +188,8 @@ function trocarSala(nova) {
   logRx("");
 
   setStatus("conectando...", "warn");
-  setRxOverlay('Conectando à sala "' + nova + '"...');
+  setRxOverlay("Conectando\nSala " + nova, false, "load");
+  atualizarChipSala();
 
   if (rxPeer && rxPeer.open && !rxPeer.destroyed && !rxPeer.disconnected) {
     tentarConectar();
@@ -186,7 +202,7 @@ function trocarSala(nova) {
 function criarRxPeer() {
   if (!rxAtivo) return;
   setStatus("conectando...", "warn");
-  setRxOverlay("Conectando...");
+  setRxOverlay("Conectando\nLocalizando a transmissão...", false, "load");
 
   const peer = new Peer(PEER_CONFIG);
   rxPeer = peer;
@@ -243,9 +259,10 @@ function criarRxPeer() {
       rxAoVivo = false;
       setStatus("aguardando", "warn");
       setRxOverlay(
-        'Ninguém está transmitindo na sala "' + salaAtual + '".\n' +
-        "Aguardando... (tentando a cada " + RETRY_MS / 1000 + " s)",
-        true
+        "Aguardando transmissão\n" +
+        "Nenhuma tela está sendo transmitida no momento.\n" +
+        "A imagem aparece automaticamente assim que a transmissão começar.",
+        true, "wait"
       );
       agendarTentativa();
       return;
@@ -253,7 +270,7 @@ function criarRxPeer() {
 
     if (FATAL_ERRORS.includes(err.type)) {
       setStatus("tentando...", "warn");
-      setRxOverlay("Sem conexão com o servidor (" + err.type + ").\nTentando de novo...", true);
+      setRxOverlay("Sem conexão\nVerifique a internet do aparelho. Tentando novamente...", false, "wait");
       rxPeer = null;
       peer.destroy();
       clearTimeout(rxRetryTimer);
@@ -275,7 +292,7 @@ function tentarConectar() {
 
   conn.on("open", () => {
     if (conn !== rxConn) return;
-    setRxOverlay("Transmissor encontrado.\nCarregando o vídeo...");
+    setRxOverlay("Conectando\nTransmissão encontrada. Carregando a imagem...", false, "load");
     esperarVideo(conn);
   });
 
@@ -292,7 +309,7 @@ function esperarVideo(conn) {
   clearTimeout(rxVideoTimer);
   rxVideoTimer = setTimeout(() => {
     if (conn === rxConn && !rxAoVivo && !rxBloqueado) {
-      setRxOverlay("O vídeo não chegou (a rede pode estar bloqueando).\nTentando de novo...");
+      setRxOverlay("A imagem não chegou\nA rede pode estar bloqueando a conexão. Tentando novamente...", false, "wait");
       agendarTentativa();
     }
   }, VIDEO_WAIT_MS);
@@ -302,7 +319,12 @@ function tratarMensagemRx(conn, msg) {
   switch (msg.tipo) {
     case "exigeGps":
       clearTimeout(rxVideoTimer);
-      setRxOverlay("📍 Esta transmissão só pode ser vista dentro da área autorizada.\nVerificando sua localização...\n\n(Permita o acesso à localização quando o navegador pedir.)");
+      setRxOverlay(
+        "Verificando sua localização\n" +
+        "Esta visualização é liberada somente dentro da área operacional.\n" +
+        "Permita o acesso à localização quando o navegador pedir.",
+        false, "gps"
+      );
       iniciarGpsRx(conn, msg);
       break;
 
@@ -314,13 +336,17 @@ function tratarMensagemRx(conn, msg) {
       $("#rx-video").srcObject = null;
       resetZoom();
       setStatus("bloqueado", "err");
-      setRxOverlay("⛔ " + msg.motivo + "\n\nO vídeo volta sozinho quando você estiver dentro da área.");
+      setRxOverlay(
+        "Acesso bloqueado\n" + msg.motivo +
+        "\nA imagem volta automaticamente quando você estiver dentro da área autorizada.",
+        false, "block"
+      );
       break;
 
     case "liberado":
       rxBloqueado = false;
       if (!rxAoVivo) {
-        setRxOverlay("✅ Localização confirmada.\nCarregando o vídeo...");
+        setRxOverlay("Localização confirmada\nCarregando a imagem...", false, "load");
         esperarVideo(conn);
       }
       break;
@@ -362,9 +388,10 @@ function iniciarGpsRx(conn, cfg) {
         rxBloqueado = true;
         setStatus("bloqueado", "err");
         setRxOverlay(
-          "⛔ Sem permissão de localização.\n\n" +
-          "Toque no cadeado ao lado do endereço → Permissões → Localização → Permitir, e recarregue a página.\n" +
-          "Confira também se a localização do celular está ligada."
+          "Localização não permitida\n" +
+          "Toque no cadeado ao lado do endereço → Permissões → Localização → Permitir e recarregue a página.\n" +
+          "Confira também se a localização do celular está ligada.",
+          false, "block"
         );
       }
     },
@@ -392,7 +419,7 @@ function perdeuTransmissao() {
   $("#rx-video").srcObject = null;
   resetZoom();
   setStatus("aguardando", "warn");
-  setRxOverlay("A transmissão foi interrompida.\nAguardando alguém transmitir...", true);
+  setRxOverlay("Transmissão interrompida\nAguardando a transmissão ser retomada...", true, "wait");
   agendarTentativa();
 }
 
@@ -509,15 +536,15 @@ async function virarTransmissor() {
 function mostrarInfoArea() {
   const el = $("#tx-area-info");
   if (!GPS.ATIVO) {
-    el.textContent = "📍 Restrição por GPS: desligada (config.js → GPS.ATIVO = false).";
+    el.textContent = "Restrição por localização desligada (config.js → GPS.ATIVO = false). Qualquer pessoa com o link pode assistir.";
     el.className = "area-info area-off";
   } else if (txArea.pontos.length < 3) {
-    el.textContent = "📍 Restrição por GPS: área não definida — qualquer um pode assistir. Marque a área no editor.";
+    el.textContent = "Área não definida — qualquer pessoa com o link pode assistir. Marque a área autorizada.";
     el.className = "area-info area-warn";
   } else {
     el.textContent =
-      "📍 Restrição por GPS: ativa — área com " + txArea.pontos.length + " pontos (" + txArea.origem + "), " +
-      "precisão mínima ±" + GPS.PRECISAO_MAX_M + " m.";
+      "Ativa — somente aparelhos dentro da área (" + txArea.pontos.length + " pontos, " + txArea.origem + ") " +
+      "com GPS de até ±" + GPS.PRECISAO_MAX_M + " m.";
     el.className = "area-info area-on";
   }
 }
@@ -707,15 +734,46 @@ function verificarReceptoresParados() {
 }
 
 function atualizarListaReceptores() {
-  const assistindo = [...txViewers.values()].filter((e) => e.estado === "assistindo").length;
-  $("#tx-viewer-count").textContent = assistindo + " assistindo / " + txViewers.size + " conectados";
+  const lista = [...txViewers.values()];
+  const assistindo = lista.filter((e) => e.estado === "assistindo").length;
+  const bloqueados = lista.filter((e) => e.estado === "bloqueado").length;
+  $("#m-assistindo").textContent = assistindo;
+  $("#m-bloqueados").textContent = bloqueados;
+  $("#m-conectados").textContent = lista.length;
+  $("#tx-viewer-count").textContent = assistindo + "/" + lista.length;
 
   const ul = $("#tx-viewer-list");
   ul.innerHTML = "";
-  txViewers.forEach((e) => {
+  if (!lista.length) {
     const li = document.createElement("li");
-    const icone = e.estado === "assistindo" ? "🟢" : e.estado === "bloqueado" ? "🔴" : "🟡";
-    li.textContent = icone + " " + e.id.slice(0, 6) + " — " + e.estado + (e.detalhe ? " (" + e.detalhe + ")" : "");
+    li.className = "viewer-vazio";
+    li.textContent = "Nenhum aparelho conectado. Envie o link ou o QR code.";
+    ul.appendChild(li);
+    return;
+  }
+  lista.forEach((e) => {
+    const li = document.createElement("li");
+
+    const info = document.createElement("div");
+    info.className = "viewer-id";
+    info.innerHTML = '<svg><use href="#i-celular"/></svg>';
+    const nome = document.createElement("div");
+    nome.textContent = "Aparelho " + e.id.slice(0, 6).toUpperCase();
+    if (e.detalhe) {
+      const d = document.createElement("span");
+      d.className = "viewer-detalhe";
+      d.textContent = e.detalhe;
+      nome.appendChild(d);
+    }
+    info.appendChild(nome);
+
+    const pill = document.createElement("span");
+    const cls = e.estado === "assistindo" ? "pill-ok" : e.estado === "bloqueado" ? "pill-block" : "pill-wait";
+    pill.className = "pill " + cls;
+    pill.textContent = e.estado;
+
+    li.appendChild(info);
+    li.appendChild(pill);
     ul.appendChild(li);
   });
 }
@@ -758,8 +816,18 @@ document.addEventListener("visibilitychange", () => {
 $("#rx-sala-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   trocarSala($("#rx-sala-input").value);
+  $("#rx-sala-form").classList.add("hidden");
 });
-$("#btn-rx-padrao").addEventListener("click", () => trocarSala(SALA_PADRAO));
+$("#btn-rx-padrao").addEventListener("click", () => {
+  trocarSala(SALA_PADRAO);
+  $("#rx-sala-form").classList.add("hidden");
+});
+$("#btn-sala-chip").addEventListener("click", () => {
+  const f = $("#rx-sala-form");
+  f.classList.toggle("hidden");
+  if (!f.classList.contains("hidden")) $("#rx-sala-input").focus();
+});
+if (!PODE_TRANSMITIR) $("#btn-rx-tx").classList.add("hidden");
 $("#btn-rx-tx").addEventListener("click", virarTransmissor);
 $("#btn-overlay-tx").addEventListener("click", virarTransmissor);
 
@@ -774,7 +842,9 @@ $("#btn-rx-fullscreen").addEventListener("click", () => {
 $("#btn-rx-sound").addEventListener("click", () => {
   const video = $("#rx-video");
   video.muted = !video.muted;
-  $("#btn-rx-sound").textContent = video.muted ? "🔇 Ativar som" : "🔊 Som ativo";
+  $("#ic-som").setAttribute("href", video.muted ? "#i-som-off" : "#i-som-on");
+  $("#txt-som").textContent = video.muted ? "Ativar som" : "Som ativo";
+  $("#btn-rx-sound").classList.toggle("ativo", !video.muted);
   video.play().catch(() => {});
 });
 
