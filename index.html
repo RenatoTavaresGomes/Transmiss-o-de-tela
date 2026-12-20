@@ -2,9 +2,10 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Transmissão de Tela</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=202612201334">
 </head>
 <body>
 
@@ -35,9 +36,12 @@
       <div class="rx-controls">
         <button id="btn-rx-fullscreen" class="btn btn-secondary">⛶ Tela cheia</button>
         <button id="btn-rx-sound" class="btn btn-secondary">🔇 Ativar som</button>
+        <button id="btn-rx-zoom-reset" class="btn btn-secondary hidden">🔍 Tirar zoom</button>
         <span class="spacer"></span>
         <button id="btn-rx-tx" class="btn btn-ghost">🖥️ Transmitir minha tela</button>
       </div>
+
+      <p class="hint zoom-hint">🤏 Zoom: pinça com dois dedos (ou rodinha do mouse) · arraste para mover · dois toques para aproximar/voltar</p>
 
       <p id="rx-log" class="log"></p>
     </div>
@@ -69,6 +73,7 @@
   </section>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=202612201334"></script>
+  <footer class="versao">versão 202612201334</footer>
 </body>
 </html>

@@ -155,6 +155,7 @@ function criarRxPeer() {
       video.srcObject = stream;
       video.play().catch(() => {});
       rxAoVivo = true;
+      resetZoom();
       setStatus("ao vivo", "ok");
       setRxOverlay(null);
       logRx('Assistindo a sala "' + salaAtual + '".');
@@ -232,6 +233,7 @@ function perdeuTransmissao() {
   if (!rxAtivo) return;
   rxAoVivo = false;
   $("#rx-video").srcObject = null;
+  resetZoom();
   setStatus("aguardando", "warn");
   setRxOverlay("A transmissão foi interrompida.\nAguardando alguém transmitir...", true);
   agendarTentativa();
@@ -495,6 +497,148 @@ $("#btn-copy-link").addEventListener("click", () => {
   navigator.clipboard?.writeText(input.value).catch(() => {});
   logTx("Link copiado.");
 });
+
+/* ============================================================
+   ZOOM NO RECEPTOR (pinça, arrastar, dois toques, rodinha)
+   ============================================================ */
+
+const ZOOM_MAX = 6;
+const ZOOM_DUPLO_TOQUE = 2.5;
+
+const zoom = { s: 1, x: 0, y: 0 };
+const ponteiros = new Map(); // pointerId -> {x, y}
+let pinca = null;            // estado da pinça em andamento
+let arrasto = null;          // estado do arrasto com 1 dedo
+let ultimoToque = { t: 0, x: 0, y: 0 };
+
+const zoomWrap = $("#rx-video-wrap");
+const zoomVideo = $("#rx-video");
+
+function limitarZoom() {
+  const w = zoomWrap.clientWidth;
+  const h = zoomWrap.clientHeight;
+  zoom.s = Math.min(ZOOM_MAX, Math.max(1, zoom.s));
+  zoom.x = Math.min(0, Math.max(w - w * zoom.s, zoom.x));
+  zoom.y = Math.min(0, Math.max(h - h * zoom.s, zoom.y));
+}
+
+function aplicarZoom(suave) {
+  limitarZoom();
+  zoomVideo.style.transition = suave ? "transform 0.2s ease" : "none";
+  zoomVideo.style.transform =
+    "translate(" + zoom.x + "px," + zoom.y + "px) scale(" + zoom.s + ")";
+  $("#btn-rx-zoom-reset").classList.toggle("hidden", zoom.s <= 1.01);
+}
+
+// zoom mantendo fixo o ponto (px, py) da tela, relativo ao wrap
+function zoomNoPonto(novaEscala, px, py, suave) {
+  const cx = (px - zoom.x) / zoom.s; // ponto no conteúdo
+  const cy = (py - zoom.y) / zoom.s;
+  zoom.s = Math.min(ZOOM_MAX, Math.max(1, novaEscala));
+  zoom.x = px - cx * zoom.s;
+  zoom.y = py - cy * zoom.s;
+  aplicarZoom(suave);
+}
+
+function resetZoom() {
+  zoom.s = 1; zoom.x = 0; zoom.y = 0;
+  aplicarZoom(true);
+}
+
+function pontoRelativo(ev) {
+  const r = zoomWrap.getBoundingClientRect();
+  return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+}
+
+function distancia(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+function meio(a, b) { return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
+
+zoomWrap.addEventListener("pointerdown", (ev) => {
+  if (!rxAoVivo) return; // não atrapalha o botão do overlay
+  zoomWrap.setPointerCapture(ev.pointerId);
+  ponteiros.set(ev.pointerId, pontoRelativo(ev));
+
+  if (ponteiros.size === 2) {
+    const [a, b] = [...ponteiros.values()];
+    pinca = { dist: distancia(a, b), s: zoom.s, x: zoom.x, y: zoom.y, meio: meio(a, b) };
+    arrasto = null;
+  } else if (ponteiros.size === 1) {
+    const p = pontoRelativo(ev);
+    arrasto = { px: p.x, py: p.y, x: zoom.x, y: zoom.y, moveu: false };
+  }
+});
+
+zoomWrap.addEventListener("pointermove", (ev) => {
+  if (!ponteiros.has(ev.pointerId)) return;
+  ponteiros.set(ev.pointerId, pontoRelativo(ev));
+
+  if (pinca && ponteiros.size >= 2) {
+    const [a, b] = [...ponteiros.values()];
+    const m = meio(a, b);
+    const novaEscala = Math.min(ZOOM_MAX, Math.max(1, pinca.s * distancia(a, b) / pinca.dist));
+    // ponto do conteúdo que estava sob o meio da pinça no começo
+    const cx = (pinca.meio.x - pinca.x) / pinca.s;
+    const cy = (pinca.meio.y - pinca.y) / pinca.s;
+    zoom.s = novaEscala;
+    zoom.x = m.x - cx * novaEscala;
+    zoom.y = m.y - cy * novaEscala;
+    aplicarZoom(false);
+  } else if (arrasto && zoom.s > 1) {
+    const p = pontoRelativo(ev);
+    if (Math.abs(p.x - arrasto.px) + Math.abs(p.y - arrasto.py) > 4) arrasto.moveu = true;
+    zoom.x = arrasto.x + (p.x - arrasto.px);
+    zoom.y = arrasto.y + (p.y - arrasto.py);
+    aplicarZoom(false);
+  } else if (arrasto) {
+    const p = pontoRelativo(ev);
+    if (Math.abs(p.x - arrasto.px) + Math.abs(p.y - arrasto.py) > 4) arrasto.moveu = true;
+  }
+});
+
+function soltarPonteiro(ev) {
+  if (!ponteiros.has(ev.pointerId)) return;
+  const eraArrastoSemMover = ponteiros.size === 1 && arrasto && !arrasto.moveu && !pinca;
+  ponteiros.delete(ev.pointerId);
+
+  if (ponteiros.size < 2) pinca = null;
+  if (ponteiros.size === 1) {
+    // sobrou um dedo depois da pinça → continua arrastando a partir dele
+    const p = [...ponteiros.values()][0];
+    arrasto = { px: p.x, py: p.y, x: zoom.x, y: zoom.y, moveu: true };
+  } else if (ponteiros.size === 0) {
+    arrasto = null;
+  }
+
+  // dois toques rápidos no mesmo lugar → aproxima / volta
+  if (eraArrastoSemMover && ev.type === "pointerup") {
+    const p = pontoRelativo(ev);
+    const agora = Date.now();
+    if (agora - ultimoToque.t < 300 &&
+        Math.hypot(p.x - ultimoToque.x, p.y - ultimoToque.y) < 40) {
+      if (zoom.s > 1.01) resetZoom();
+      else zoomNoPonto(ZOOM_DUPLO_TOQUE, p.x, p.y, true);
+      ultimoToque.t = 0;
+    } else {
+      ultimoToque = { t: agora, x: p.x, y: p.y };
+    }
+  }
+}
+zoomWrap.addEventListener("pointerup", soltarPonteiro);
+zoomWrap.addEventListener("pointercancel", soltarPonteiro);
+
+// rodinha do mouse no PC
+zoomWrap.addEventListener("wheel", (ev) => {
+  if (!rxAoVivo) return;
+  ev.preventDefault();
+  const p = pontoRelativo(ev);
+  zoomNoPonto(zoom.s * (ev.deltaY < 0 ? 1.15 : 1 / 1.15), p.x, p.y, false);
+}, { passive: false });
+
+$("#btn-rx-zoom-reset").addEventListener("click", resetZoom);
+
+// ao girar o celular / entrar em tela cheia, reajusta os limites
+window.addEventListener("resize", () => aplicarZoom(false));
+document.addEventListener("fullscreenchange", () => resetZoom());
 
 /* ============================================================
    INÍCIO

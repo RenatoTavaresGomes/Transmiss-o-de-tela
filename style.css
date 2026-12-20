@@ -257,3 +257,19 @@ video {
   border-radius: 8px;
   padding: 8px 10px;
 }
+
+.versao { margin: 24px 0 12px; font-size: 0.7rem; color: #555c68; }
+
+/* zoom do receptor */
+#rx-video-wrap {
+  overflow: hidden;
+  border-radius: 8px;
+  touch-action: none;           /* o app cuida da pinça/arrasto */
+  user-select: none;
+  -webkit-user-select: none;
+}
+#rx-video {
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.zoom-hint { margin-top: 10px; }
