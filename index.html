@@ -13,39 +13,24 @@
     <span id="status-badge" class="badge badge-off">desconectado</span>
   </header>
 
-  <!-- ===================== TELA DE ESCOLHA ===================== -->
-  <section id="screen-choice" class="screen">
-    <div class="card">
-      <h2>O que você quer fazer?</h2>
-      <p class="subtitle">Escolha se este computador vai <strong>transmitir</strong> a tela ou <strong>receber</strong> a transmissão de outro.</p>
-      <div class="choice-buttons">
-        <button id="btn-choose-tx" class="btn btn-primary btn-lg">
-          🖥️ Sou o Transmissor<br><small>vou compartilhar minha tela</small>
-        </button>
-        <button id="btn-choose-rx" class="btn btn-secondary btn-lg">
-          👀 Sou o Receptor<br><small>vou assistir a tela de outro PC</small>
-        </button>
-      </div>
-    </div>
-  </section>
-
-  <!-- ===================== TRANSMISSOR ===================== -->
+  <!-- ===================== TRANSMISSOR (abrir com ?tx) ===================== -->
   <section id="screen-tx" class="screen hidden">
     <div class="card">
       <h2>Transmissor</h2>
 
       <div id="tx-setup">
-        <label for="tx-id-input">ID da sala (combine um nome com quem vai assistir):</label>
+        <label for="tx-id-input">Nome da sala:</label>
         <div class="id-row">
-          <input id="tx-id-input" type="text" placeholder="ex: sala-vale-01" autocomplete="off" spellcheck="false">
-          <button id="btn-tx-random" class="btn btn-ghost" title="Gerar ID aleatório">🎲</button>
+          <input id="tx-id-input" type="text" autocomplete="off" spellcheck="false">
+          <button id="btn-tx-random" class="btn btn-ghost" title="Gerar nome aleatório">🎲</button>
         </div>
+        <p class="hint">Deixe o nome padrão para usar o link fixo do site. Se trocar, o link dos receptores muda.</p>
         <button id="btn-tx-start" class="btn btn-primary btn-lg">▶️ Iniciar transmissão</button>
       </div>
 
       <div id="tx-live" class="hidden">
         <div class="share-box">
-          <p>Link para os receptores (compartilhe este link):</p>
+          <p>Link para quem vai assistir:</p>
           <div class="id-row">
             <input id="tx-link-output" type="text" readonly>
             <button id="btn-copy-link" class="btn btn-ghost">📋 Copiar</button>
@@ -56,6 +41,7 @@
         <video id="tx-preview" autoplay muted playsinline></video>
 
         <p>Receptores conectados: <strong id="tx-viewer-count">0</strong></p>
+        <p class="hint">Deixe esta aba aberta. Pode minimizar o navegador e usar o programa normalmente.</p>
         <button id="btn-tx-stop" class="btn btn-danger">⏹️ Parar transmissão</button>
       </div>
 
@@ -63,36 +49,24 @@
     </div>
   </section>
 
-  <!-- ===================== RECEPTOR ===================== -->
+  <!-- ===================== RECEPTOR (link padrão) ===================== -->
   <section id="screen-rx" class="screen hidden">
     <div class="card card-wide">
-      <h2>Receptor</h2>
-
-      <div id="rx-setup">
-        <label for="rx-id-input">ID da sala do transmissor:</label>
-        <div class="id-row">
-          <input id="rx-id-input" type="text" placeholder="ex: sala-vale-01" autocomplete="off" spellcheck="false">
-          <button id="btn-rx-connect" class="btn btn-primary">🔌 Conectar</button>
-        </div>
-      </div>
-
       <div id="rx-video-wrap">
-        <video id="rx-video" autoplay playsinline></video>
+        <video id="rx-video" autoplay playsinline muted></video>
         <div id="rx-overlay" class="rx-overlay">
-          <p id="rx-overlay-text">Aguardando conexão...</p>
+          <p id="rx-overlay-text">Conectando...</p>
         </div>
       </div>
 
-      <div class="rx-controls hidden" id="rx-controls">
+      <div class="rx-controls">
         <button id="btn-rx-fullscreen" class="btn btn-secondary">⛶ Tela cheia</button>
-        <button id="btn-rx-disconnect" class="btn btn-danger">⏹️ Desconectar</button>
+        <button id="btn-rx-sound" class="btn btn-secondary">🔇 Ativar som</button>
       </div>
 
       <p id="rx-log" class="log"></p>
     </div>
   </section>
-
-  <button id="btn-back" class="btn btn-ghost back-btn hidden">← Voltar</button>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="app.js"></script>

@@ -206,6 +206,7 @@ video {
   font-size: 0.95rem;
   text-align: center;
   padding: 20px;
+  white-space: pre-line;
 }
 
 .rx-controls {
@@ -231,3 +232,12 @@ video {
 @media (max-width: 500px) {
   .card { padding: 18px; }
 }
+
+.hint {
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  margin: 6px 0 14px;
+}
+
+#rx-video-wrap:fullscreen { background: #000; display: flex; align-items: center; }
+#rx-video-wrap:fullscreen video { height: 100%; border-radius: 0; object-fit: contain; }
