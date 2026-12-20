@@ -241,3 +241,6 @@ video {
 
 #rx-video-wrap:fullscreen { background: #000; display: flex; align-items: center; }
 #rx-video-wrap:fullscreen video { height: 100%; border-radius: 0; object-fit: contain; }
+
+.rx-sala-row { margin-bottom: 12px; flex-wrap: wrap; }
+.rx-sala-row input { min-width: 160px; }

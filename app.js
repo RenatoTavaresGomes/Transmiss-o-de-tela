@@ -71,6 +71,10 @@ function initTx() {
   $("#screen-tx").classList.remove("hidden");
   $("#tx-id-input").value = localStorage.getItem("sala-tx") || SALA_PADRAO;
 
+  $("#btn-tx-padrao").addEventListener("click", () => {
+    $("#tx-id-input").value = SALA_PADRAO;
+    try { localStorage.removeItem("sala-tx"); } catch (e) {}
+  });
   $("#btn-tx-random").addEventListener("click", () => {
     $("#tx-id-input").value = "sala-" + Math.random().toString(36).slice(2, 8);
   });
@@ -286,7 +290,44 @@ function initRx(sala) {
     video.play().catch(() => {});
   });
 
+  // trocar de sala a qualquer momento
+  $("#rx-sala-input").value = rxSala;
+  $("#rx-sala-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    trocarSala($("#rx-sala-input").value);
+  });
+  $("#btn-rx-padrao").addEventListener("click", () => trocarSala(SALA_PADRAO));
+
   criarRxPeer();
+}
+
+function trocarSala(nova) {
+  nova = (nova || "").trim();
+  if (!nova) return;
+  rxSala = nova;
+  $("#rx-sala-input").value = nova;
+
+  // atualiza o link na barra de endereço (sem recarregar)
+  const url = nova === SALA_PADRAO ? baseUrl() : baseUrl() + "?id=" + encodeURIComponent(nova);
+  history.replaceState(null, "", url);
+
+  // cancela tudo da sala anterior
+  clearTimeout(rxRetryTimer);
+  clearTimeout(rxVideoTimer);
+  if (rxConn) { const c = rxConn; rxConn = null; c.close(); }
+  if (rxCall) { const c = rxCall; rxCall = null; c.close(); }
+  $("#rx-video").srcObject = null;
+  logRx("");
+
+  setStatus("conectando...", "warn");
+  setRxOverlay('Conectando à sala "' + nova + '"...');
+
+  if (rxPeer && rxPeer.open && !rxPeer.destroyed && !rxPeer.disconnected) {
+    tentarConectar();
+  } else {
+    if (rxPeer) { const p = rxPeer; rxPeer = null; p.destroy(); }
+    criarRxPeer();
+  }
 }
 
 function criarRxPeer() {
@@ -339,7 +380,11 @@ function criarRxPeer() {
     if (err.type === "peer-unavailable") {
       // transmissor ainda não está no ar → continua tentando
       setStatus("aguardando", "warn");
-      setRxOverlay("A transmissão ainda não começou.\nAguardando o transmissor ficar online...");
+      setRxOverlay(
+        'Sala "' + rxSala + '" não está no ar.\n' +
+        "Aguardando o transmissor... (tentando a cada " + RETRY_MS / 1000 + " s)\n\n" +
+        "Nome errado? Corrija no campo acima e clique em Conectar."
+      );
       agendarTentativa();
       return;
     }

@@ -22,6 +22,7 @@
         <label for="tx-id-input">Nome da sala:</label>
         <div class="id-row">
           <input id="tx-id-input" type="text" autocomplete="off" spellcheck="false">
+          <button id="btn-tx-padrao" class="btn btn-ghost" title="Voltar para a sala padrão">↺</button>
           <button id="btn-tx-random" class="btn btn-ghost" title="Gerar nome aleatório">🎲</button>
         </div>
         <p class="hint">Deixe o nome padrão para usar o link fixo do site. Se trocar, o link dos receptores muda.</p>
@@ -52,6 +53,12 @@
   <!-- ===================== RECEPTOR (link padrão) ===================== -->
   <section id="screen-rx" class="screen hidden">
     <div class="card card-wide">
+      <form id="rx-sala-form" class="id-row rx-sala-row">
+        <input id="rx-sala-input" type="text" placeholder="nome da sala" autocomplete="off" spellcheck="false" aria-label="Nome da sala">
+        <button type="submit" class="btn btn-primary">🔌 Conectar</button>
+        <button type="button" id="btn-rx-padrao" class="btn btn-ghost" title="Voltar para a sala padrão">↺ Padrão</button>
+      </form>
+
       <div id="rx-video-wrap">
         <video id="rx-video" autoplay playsinline muted></video>
         <div id="rx-overlay" class="rx-overlay">
