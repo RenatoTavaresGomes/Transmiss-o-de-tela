@@ -280,17 +280,45 @@ async function virarTransmissor() {
     return;
   }
 
+  // celular / navegador sem suporte a captura de tela
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    const msg = !window.isSecureContext
+      ? "A página não está em HTTPS — abra pelo link https:// do GitHub Pages."
+      : "Este navegador/dispositivo não permite compartilhar a tela (celulares e tablets não suportam).\nTransmita a partir de um PC com Chrome ou Edge.";
+    logRx(msg);
+    alert(msg);
+    return;
+  }
+
   // pede a tela ANTES de sair do modo receptor (precisa ser no clique)
+  logRx("Abrindo a janela de escolha da tela...");
   let stream;
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { cursor: "always", frameRate: { ideal: 30 } },
+      video: { frameRate: { ideal: 30 } },
       audio: true,
     });
   } catch (err) {
-    logRx("Compartilhamento cancelado.");
-    return;
+    if (err.name === "NotAllowedError" || err.name === "AbortError") {
+      // usuário cancelou OU permissão bloqueada → tenta explicar
+      const msg =
+        "A captura de tela foi cancelada ou bloqueada (" + err.name + ").\n" +
+        "Se você não cancelou: clique no cadeado ao lado do endereço → Configurações do site → permita 'Compartilhar tela'. " +
+        "No Mac, libere o navegador em Ajustes do Sistema → Privacidade → Gravação de Tela.";
+      logRx(msg);
+      return;
+    }
+    // outros erros: tenta de novo só com vídeo (alguns PCs falham ao capturar áudio)
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+    } catch (err2) {
+      const msg = "Não foi possível capturar a tela: " + err2.name + " — " + err2.message;
+      logRx(msg);
+      alert(msg);
+      return;
+    }
   }
+  logRx("");
 
   pararReceptor();
 

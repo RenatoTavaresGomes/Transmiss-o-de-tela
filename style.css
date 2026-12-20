@@ -249,3 +249,11 @@ video {
 .rx-controls { flex-wrap: wrap; }
 #btn-overlay-tx { margin-top: 16px; }
 .rx-overlay p { margin: 0; }
+
+#rx-log:not(:empty), #tx-log:not(:empty) {
+  color: #f2c46d;
+  background: rgba(226,163,61,0.08);
+  border: 1px solid rgba(226,163,61,0.3);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
