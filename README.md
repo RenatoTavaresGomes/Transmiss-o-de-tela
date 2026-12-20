@@ -11,15 +11,17 @@ App web simples para transmitir a tela de um PC (o **transmissor**) para um ou m
 
 ## Como usar
 
-| Quem | Abre o link | O que acontece |
-|---|---|---|
-| **Transmissor** (PC com o programa) | `https://SEU-USUARIO.github.io/SEU-REPOSITORIO/?tx` | Clica em **Iniciar transmissão**, escolhe a tela/janela e a sala fica no ar esperando |
-| **Receptores** (qualquer PC/celular) | `https://SEU-USUARIO.github.io/SEU-REPOSITORIO/` | Entra direto assistindo. Se a transmissão ainda não começou ou caiu, fica tentando sozinho a cada 4 s |
+Um link só para todos: `https://SEU-USUARIO.github.io/SEU-REPOSITORIO/`
 
-- Pode ter vários receptores ao mesmo tempo.
-- Deixe a aba do transmissor aberta (pode minimizar o navegador).
-- O nome fixo da sala fica na constante `SALA_PADRAO` no topo do `app.js` — troque por algo seu e pouco óbvio, porque o servidor de sinalização do PeerJS é público.
-- Para usar outra sala: transmissor troca o nome na tela dele; receptores usam o link `...?id=nome-da-sala`.
+1. Todo mundo que abre o link entra como **receptor** da sala e fica aguardando.
+2. No PC que vai mostrar o programa, clique em **"🖥️ Transmitir minha tela"** e escolha a tela/janela.
+3. Todos os outros que estão com o link aberto (ou que abrirem depois) passam a ver a tela automaticamente.
+4. **Parar transmissão** faz esse PC voltar a ser receptor; outro pode assumir a transmissão.
+
+- Só um transmissor por sala. Se já tiver alguém transmitindo, o botão avisa.
+- Para corrigir o nome da sala, digite no campo de cima e clique em **Conectar** (ou **↺ Padrão**).
+- O nome fixo da sala fica na constante `SALA_PADRAO` no topo do `app.js` — use algo pouco óbvio, porque o servidor de sinalização do PeerJS é público.
+- Outra sala por link: `...?id=nome-da-sala`.
 
 ## Publicar no GitHub Pages
 

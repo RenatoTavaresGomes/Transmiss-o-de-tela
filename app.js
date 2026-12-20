@@ -1,20 +1,20 @@
 /* ============================================================
    Transmissão de Tela — WebRTC via PeerJS (sem servidor próprio)
 
-   - Link normal do site        → RECEPTOR (entra direto na sala padrão)
-   - Link do site + "?tx"       → TRANSMISSOR (compartilha a tela)
-   - Link do site + "?id=nome"  → RECEPTOR de outra sala
-
-   O transmissor liga primeiro e fica no ar. Qualquer dispositivo
-   que abrir o link conecta sozinho; se o transmissor ainda não
-   estiver no ar (ou cair), o receptor fica tentando de novo.
+   UM LINK SÓ para todos:
+   - Quem abre o link entra como RECEPTOR da sala e fica aguardando.
+   - Qualquer um pode clicar em "Transmitir minha tela" e vira o
+     TRANSMISSOR da sala; todos os outros passam a ver a tela dele.
+   - Ao parar a transmissão, volta a ser receptor.
+   - "?id=nome" no link escolhe outra sala.
    ============================================================ */
 
-// >>> Troque aqui o nome fixo da sala (use algo pouco óbvio) <<<
+// >>> Nome fixo da sala padrão (use algo pouco óbvio) <<<
 const SALA_PADRAO = "renato-tela-7k3q";
 
-const RETRY_MS = 4000;        // intervalo entre tentativas
-const VIDEO_WAIT_MS = 15000;  // tempo máx. esperando o vídeo após achar a sala
+const RETRY_MS = 4000;          // intervalo entre tentativas
+const VIDEO_WAIT_MS = 15000;    // tempo máx. esperando o vídeo após achar a sala
+const TX_MAX_TENTATIVAS_ID = 6; // ~24 s tentando abrir a sala se o nome estiver ocupado
 
 const PEER_CONFIG = {
   debug: 1,
@@ -27,7 +27,6 @@ const PEER_CONFIG = {
   },
 };
 
-// erros que derrubam o Peer e exigem recriá-lo
 const FATAL_ERRORS = [
   "network", "server-error", "socket-error", "socket-closed",
   "ssl-unavailable", "unavailable-id",
@@ -35,6 +34,8 @@ const FATAL_ERRORS = [
 
 const $ = (sel) => document.querySelector(sel);
 const statusBadge = $("#status-badge");
+
+let salaAtual = "";
 
 function setStatus(text, kind) {
   statusBadge.textContent = text;
@@ -45,277 +46,74 @@ function baseUrl() {
   return window.location.origin + window.location.pathname;
 }
 
-function linkReceptor(sala) {
+function linkDaSala(sala) {
   return sala === SALA_PADRAO
     ? baseUrl()
     : baseUrl() + "?id=" + encodeURIComponent(sala);
 }
 
-/* ============================================================
-   TRANSMISSOR
-   ============================================================ */
-
-let txAtivo = false;
-let txSala = "";
-let txPeer = null;
-let txStream = null;
-let txViewers = new Map(); // peerId -> { conn, call }
-let txRetryTimer = null;
-let wakeLock = null;
-
-function logTx(msg) {
-  $("#tx-log").textContent = msg;
+function mostrarTela(nome) {
+  $("#screen-rx").classList.toggle("hidden", nome !== "rx");
+  $("#screen-tx").classList.toggle("hidden", nome !== "tx");
 }
-
-function initTx() {
-  $("#screen-tx").classList.remove("hidden");
-  $("#tx-id-input").value = localStorage.getItem("sala-tx") || SALA_PADRAO;
-
-  $("#btn-tx-padrao").addEventListener("click", () => {
-    $("#tx-id-input").value = SALA_PADRAO;
-    try { localStorage.removeItem("sala-tx"); } catch (e) {}
-  });
-  $("#btn-tx-random").addEventListener("click", () => {
-    $("#tx-id-input").value = "sala-" + Math.random().toString(36).slice(2, 8);
-  });
-  $("#btn-tx-start").addEventListener("click", startTx);
-  $("#btn-tx-stop").addEventListener("click", stopTx);
-  $("#btn-copy-link").addEventListener("click", () => {
-    const input = $("#tx-link-output");
-    input.select();
-    navigator.clipboard?.writeText(input.value).catch(() => {});
-    logTx("Link copiado.");
-  });
-}
-
-async function startTx() {
-  txSala = $("#tx-id-input").value.trim() || SALA_PADRAO;
-  $("#tx-id-input").value = txSala;
-  try { localStorage.setItem("sala-tx", txSala); } catch (e) {}
-
-  try {
-    txStream = await navigator.mediaDevices.getDisplayMedia({
-      video: { cursor: "always", frameRate: { ideal: 30 } },
-      audio: true,
-    });
-  } catch (err) {
-    logTx("Compartilhamento cancelado ou não permitido: " + err.message);
-    return;
-  }
-
-  // parar pelo botão do próprio navegador encerra tudo
-  txStream.getVideoTracks()[0].addEventListener("ended", stopTx);
-
-  txAtivo = true;
-  $("#tx-preview").srcObject = txStream;
-
-  const link = linkReceptor(txSala);
-  $("#tx-link-output").value = link;
-  $("#tx-qr").src =
-    "https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=" +
-    encodeURIComponent(link);
-
-  $("#tx-setup").classList.add("hidden");
-  $("#tx-live").classList.remove("hidden");
-
-  pedirWakeLock();
-  criarTxPeer();
-}
-
-function criarTxPeer() {
-  if (!txAtivo) return;
-  clearTimeout(txRetryTimer);
-  setStatus("abrindo sala...", "warn");
-
-  const peer = new Peer(txSala, PEER_CONFIG);
-  txPeer = peer;
-
-  peer.on("open", () => {
-    if (peer !== txPeer) return;
-    setStatus("no ar", "ok");
-    logTx('Sala "' + txSala + '" no ar. Aguardando receptores...');
-  });
-
-  // receptor abre canal de dados → transmissor liga mandando a tela
-  peer.on("connection", (conn) => {
-    conn.on("open", () => {
-      if (!txAtivo || !txStream || peer !== txPeer) return;
-
-      // se o mesmo receptor reconectou, fecha a sessão antiga
-      const antigo = txViewers.get(conn.peer);
-      if (antigo) {
-        antigo.call.close();
-        antigo.conn.close();
-      }
-
-      const call = peer.call(conn.peer, txStream);
-      const entry = { conn, call };
-      txViewers.set(conn.peer, entry);
-      atualizarContagem();
-
-      const remover = () => {
-        if (txViewers.get(conn.peer) === entry) {
-          txViewers.delete(conn.peer);
-          atualizarContagem();
-        }
-      };
-      call.on("close", remover);
-      call.on("error", remover);
-      conn.on("close", () => { call.close(); remover(); });
-      conn.on("error", () => { call.close(); remover(); });
-    });
-  });
-
-  peer.on("disconnected", () => {
-    if (!txAtivo || peer !== txPeer || peer.destroyed) return;
-    setStatus("reconectando...", "warn");
-    // perdeu só o servidor de sinalização; receptores já conectados seguem vendo
-    setTimeout(() => {
-      if (txAtivo && peer === txPeer && !peer.destroyed && peer.disconnected) {
-        peer.reconnect();
-      }
-    }, 1000);
-  });
-
-  peer.on("error", (err) => {
-    if (peer !== txPeer) return;
-
-    if (err.type === "invalid-id") {
-      logTx("Nome de sala inválido. Use só letras, números e hífen.");
-      setStatus("erro", "err");
-      stopTx();
-      return;
-    }
-
-    if (FATAL_ERRORS.includes(err.type)) {
-      if (err.type === "unavailable-id") {
-        logTx("A sala ainda está presa pela sessão anterior (ex: página recarregada). Tentando de novo...");
-      } else {
-        logTx("Conexão com o servidor caiu (" + err.type + "). Tentando de novo...");
-      }
-      setStatus("tentando...", "warn");
-      txPeer = null;
-      peer.destroy();
-      txViewers.clear();
-      atualizarContagem();
-      txRetryTimer = setTimeout(criarTxPeer, RETRY_MS);
-    } else {
-      logTx("Aviso: " + err.type);
-    }
-  });
-}
-
-function atualizarContagem() {
-  $("#tx-viewer-count").textContent = String(txViewers.size);
-}
-
-function stopTx() {
-  txAtivo = false;
-  clearTimeout(txRetryTimer);
-  txViewers.forEach((e) => { e.call.close(); e.conn.close(); });
-  txViewers.clear();
-  atualizarContagem();
-  if (txStream) {
-    txStream.getTracks().forEach((t) => t.stop());
-    txStream = null;
-  }
-  if (txPeer) {
-    const p = txPeer;
-    txPeer = null;
-    p.destroy();
-  }
-  liberarWakeLock();
-  setStatus("desconectado", "off");
-  $("#tx-setup").classList.remove("hidden");
-  $("#tx-live").classList.add("hidden");
-  logTx("Transmissão encerrada.");
-}
-
-// evita que a tela do PC transmissor apague/durma
-async function pedirWakeLock() {
-  try {
-    if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
-  } catch (e) {}
-}
-function liberarWakeLock() {
-  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
-}
-document.addEventListener("visibilitychange", () => {
-  if (txAtivo && document.visibilityState === "visible") pedirWakeLock();
-});
 
 /* ============================================================
    RECEPTOR
    ============================================================ */
 
 let rxAtivo = false;
-let rxSala = "";
 let rxPeer = null;
 let rxConn = null;
 let rxCall = null;
 let rxRetryTimer = null;
 let rxVideoTimer = null;
+let rxAoVivo = false;
 
 function logRx(msg) {
   $("#rx-log").textContent = msg;
 }
 
-function setRxOverlay(text) {
+function setRxOverlay(text, mostrarBotaoTx) {
   if (text) {
     $("#rx-overlay-text").textContent = text;
+    $("#btn-overlay-tx").classList.toggle("hidden", !mostrarBotaoTx);
     $("#rx-overlay").classList.remove("hidden");
   } else {
     $("#rx-overlay").classList.add("hidden");
   }
 }
 
-function initRx(sala) {
-  $("#screen-rx").classList.remove("hidden");
-  rxSala = sala;
+function iniciarReceptor() {
+  mostrarTela("rx");
+  $("#rx-sala-input").value = salaAtual;
   rxAtivo = true;
-
-  const video = $("#rx-video");
-  const btnSom = $("#btn-rx-sound");
-
-  $("#btn-rx-fullscreen").addEventListener("click", () => {
-    const wrap = $("#rx-video-wrap");
-    if (document.fullscreenElement) document.exitFullscreen();
-    else if (wrap.requestFullscreen) wrap.requestFullscreen();
-    else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); // iPhone
-  });
-
-  btnSom.addEventListener("click", () => {
-    video.muted = !video.muted;
-    btnSom.textContent = video.muted ? "🔇 Ativar som" : "🔊 Som ativo";
-    video.play().catch(() => {});
-  });
-
-  // trocar de sala a qualquer momento
-  $("#rx-sala-input").value = rxSala;
-  $("#rx-sala-form").addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    trocarSala($("#rx-sala-input").value);
-  });
-  $("#btn-rx-padrao").addEventListener("click", () => trocarSala(SALA_PADRAO));
-
+  rxAoVivo = false;
   criarRxPeer();
+}
+
+function pararReceptor() {
+  rxAtivo = false;
+  rxAoVivo = false;
+  clearTimeout(rxRetryTimer);
+  clearTimeout(rxVideoTimer);
+  if (rxConn) { const c = rxConn; rxConn = null; c.close(); }
+  if (rxCall) { const c = rxCall; rxCall = null; c.close(); }
+  if (rxPeer) { const p = rxPeer; rxPeer = null; p.destroy(); }
+  $("#rx-video").srcObject = null;
 }
 
 function trocarSala(nova) {
   nova = (nova || "").trim();
   if (!nova) return;
-  rxSala = nova;
+  salaAtual = nova;
   $("#rx-sala-input").value = nova;
+  history.replaceState(null, "", linkDaSala(nova));
 
-  // atualiza o link na barra de endereço (sem recarregar)
-  const url = nova === SALA_PADRAO ? baseUrl() : baseUrl() + "?id=" + encodeURIComponent(nova);
-  history.replaceState(null, "", url);
-
-  // cancela tudo da sala anterior
   clearTimeout(rxRetryTimer);
   clearTimeout(rxVideoTimer);
   if (rxConn) { const c = rxConn; rxConn = null; c.close(); }
   if (rxCall) { const c = rxCall; rxCall = null; c.close(); }
+  rxAoVivo = false;
   $("#rx-video").srcObject = null;
   logRx("");
 
@@ -343,7 +141,7 @@ function criarRxPeer() {
     tentarConectar();
   });
 
-  // o transmissor liga de volta mandando a tela; aqui só atende
+  // o transmissor liga mandando a tela; o receptor só atende
   peer.on("call", (call) => {
     if (peer !== rxPeer) return;
     if (rxCall) rxCall.close();
@@ -356,9 +154,10 @@ function criarRxPeer() {
       const video = $("#rx-video");
       video.srcObject = stream;
       video.play().catch(() => {});
+      rxAoVivo = true;
       setStatus("ao vivo", "ok");
       setRxOverlay(null);
-      logRx('Assistindo a sala "' + rxSala + '".');
+      logRx('Assistindo a sala "' + salaAtual + '".');
     });
 
     call.on("close", () => { if (call === rxCall) perdeuTransmissao(); });
@@ -378,12 +177,12 @@ function criarRxPeer() {
     if (peer !== rxPeer) return;
 
     if (err.type === "peer-unavailable") {
-      // transmissor ainda não está no ar → continua tentando
+      rxAoVivo = false;
       setStatus("aguardando", "warn");
       setRxOverlay(
-        'Sala "' + rxSala + '" não está no ar.\n' +
-        "Aguardando o transmissor... (tentando a cada " + RETRY_MS / 1000 + " s)\n\n" +
-        "Nome errado? Corrija no campo acima e clique em Conectar."
+        'Ninguém está transmitindo na sala "' + salaAtual + '".\n' +
+        "Aguardando... (tentando a cada " + RETRY_MS / 1000 + " s)",
+        true
       );
       agendarTentativa();
       return;
@@ -391,7 +190,7 @@ function criarRxPeer() {
 
     if (FATAL_ERRORS.includes(err.type)) {
       setStatus("tentando...", "warn");
-      setRxOverlay("Sem conexão com o servidor (" + err.type + ").\nTentando de novo...");
+      setRxOverlay("Sem conexão com o servidor (" + err.type + ").\nTentando de novo...", true);
       rxPeer = null;
       peer.destroy();
       clearTimeout(rxRetryTimer);
@@ -411,15 +210,14 @@ function tentarConectar() {
   if (rxConn) { const c = rxConn; rxConn = null; c.close(); }
   if (rxCall) { const c = rxCall; rxCall = null; c.close(); }
 
-  const conn = rxPeer.connect(rxSala, { reliable: true });
+  const conn = rxPeer.connect(salaAtual, { reliable: true });
   rxConn = conn;
 
   conn.on("open", () => {
     if (conn !== rxConn) return;
     setRxOverlay("Transmissor encontrado.\nCarregando o vídeo...");
-    // se o vídeo não chegar, recomeça
     rxVideoTimer = setTimeout(() => {
-      if (conn === rxConn && !rxCall) {
+      if (conn === rxConn && !rxAoVivo) {
         setRxOverlay("O vídeo não chegou (a rede pode estar bloqueando).\nTentando de novo...");
         agendarTentativa();
       }
@@ -432,9 +230,10 @@ function tentarConectar() {
 
 function perdeuTransmissao() {
   if (!rxAtivo) return;
+  rxAoVivo = false;
   $("#rx-video").srcObject = null;
   setStatus("aguardando", "warn");
-  setRxOverlay("A transmissão foi interrompida.\nAguardando o transmissor voltar...");
+  setRxOverlay("A transmissão foi interrompida.\nAguardando alguém transmitir...", true);
   agendarTentativa();
 }
 
@@ -452,23 +251,236 @@ function agendarTentativa() {
 }
 
 /* ============================================================
-   INÍCIO — decide o modo pelo link
+   TRANSMISSOR
+   ============================================================ */
+
+let txAtivo = false;
+let txPeer = null;
+let txStream = null;
+let txViewers = new Map(); // peerId -> { conn, call }
+let txRetryTimer = null;
+let txTentativasId = 0;
+let txAbriuSala = false;
+let wakeLock = null;
+
+function logTx(msg) {
+  $("#tx-log").textContent = msg;
+}
+
+async function virarTransmissor() {
+  // pega o nome que está no campo (caso tenha digitado e não clicado em Conectar)
+  const digitada = $("#rx-sala-input").value.trim();
+  if (digitada && digitada !== salaAtual) {
+    salaAtual = digitada;
+    history.replaceState(null, "", linkDaSala(salaAtual));
+  }
+
+  if (rxAoVivo) {
+    logRx('Já tem alguém transmitindo na sala "' + salaAtual + '". Peça para ele parar ou use outro nome de sala.');
+    return;
+  }
+
+  // pede a tela ANTES de sair do modo receptor (precisa ser no clique)
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { cursor: "always", frameRate: { ideal: 30 } },
+      audio: true,
+    });
+  } catch (err) {
+    logRx("Compartilhamento cancelado.");
+    return;
+  }
+
+  pararReceptor();
+
+  txStream = stream;
+  txAtivo = true;
+  txTentativasId = 0;
+  txAbriuSala = false;
+  txStream.getVideoTracks()[0].addEventListener("ended", pararTransmissor);
+
+  mostrarTela("tx");
+  $("#tx-sala-nome").textContent = salaAtual;
+  $("#tx-preview").srcObject = txStream;
+  const link = linkDaSala(salaAtual);
+  $("#tx-link-output").value = link;
+  $("#tx-qr").src =
+    "https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=" +
+    encodeURIComponent(link);
+  logTx("");
+  atualizarContagem();
+
+  pedirWakeLock();
+  criarTxPeer();
+}
+
+function criarTxPeer() {
+  if (!txAtivo) return;
+  clearTimeout(txRetryTimer);
+  setStatus("abrindo sala...", "warn");
+
+  const peer = new Peer(salaAtual, PEER_CONFIG);
+  txPeer = peer;
+
+  peer.on("open", () => {
+    if (peer !== txPeer) return;
+    txAbriuSala = true;
+    txTentativasId = 0;
+    setStatus("transmitindo", "ok");
+    logTx('Sala "' + salaAtual + '" no ar. Aguardando receptores...');
+  });
+
+  // receptor abre canal de dados → transmissor liga mandando a tela
+  peer.on("connection", (conn) => {
+    conn.on("open", () => {
+      if (!txAtivo || !txStream || peer !== txPeer) return;
+
+      const antigo = txViewers.get(conn.peer);
+      if (antigo) { antigo.call.close(); antigo.conn.close(); }
+
+      const call = peer.call(conn.peer, txStream);
+      const entry = { conn, call };
+      txViewers.set(conn.peer, entry);
+      atualizarContagem();
+
+      const remover = () => {
+        if (txViewers.get(conn.peer) === entry) {
+          txViewers.delete(conn.peer);
+          atualizarContagem();
+        }
+      };
+      call.on("close", remover);
+      call.on("error", remover);
+      conn.on("close", () => { call.close(); remover(); });
+      conn.on("error", () => { call.close(); remover(); });
+    });
+  });
+
+  peer.on("disconnected", () => {
+    if (!txAtivo || peer !== txPeer || peer.destroyed) return;
+    setStatus("reconectando...", "warn");
+    setTimeout(() => {
+      if (txAtivo && peer === txPeer && !peer.destroyed && peer.disconnected) {
+        peer.reconnect();
+      }
+    }, 1000);
+  });
+
+  peer.on("error", (err) => {
+    if (peer !== txPeer) return;
+
+    if (err.type === "invalid-id") {
+      pararTransmissor('Nome de sala inválido ("' + salaAtual + '"). Use só letras, números e hífen.');
+      return;
+    }
+
+    if (err.type === "unavailable-id") {
+      txTentativasId++;
+      if (!txAbriuSala && txTentativasId >= TX_MAX_TENTATIVAS_ID) {
+        pararTransmissor('Já tem outro transmissor usando a sala "' + salaAtual + '". Use outro nome de sala.');
+        return;
+      }
+      logTx("Nome da sala ainda ocupado (talvez a sessão anterior). Tentando de novo...");
+    } else if (FATAL_ERRORS.includes(err.type)) {
+      logTx("Conexão com o servidor caiu (" + err.type + "). Tentando de novo...");
+    } else {
+      logTx("Aviso: " + err.type);
+      return;
+    }
+
+    setStatus("tentando...", "warn");
+    txPeer = null;
+    peer.destroy();
+    txViewers.clear();
+    atualizarContagem();
+    txRetryTimer = setTimeout(criarTxPeer, RETRY_MS);
+  });
+}
+
+function atualizarContagem() {
+  $("#tx-viewer-count").textContent = String(txViewers.size);
+}
+
+function pararTransmissor(mensagem) {
+  if (!txAtivo) return;
+  txAtivo = false;
+  clearTimeout(txRetryTimer);
+  txViewers.forEach((e) => { e.call.close(); e.conn.close(); });
+  txViewers.clear();
+  if (txStream) {
+    txStream.getTracks().forEach((t) => t.stop());
+    txStream = null;
+  }
+  if (txPeer) { const p = txPeer; txPeer = null; p.destroy(); }
+  $("#tx-preview").srcObject = null;
+  liberarWakeLock();
+
+  // volta a ser receptor da mesma sala
+  iniciarReceptor();
+  logRx(typeof mensagem === "string" ? mensagem : "Você parou de transmitir.");
+}
+
+async function pedirWakeLock() {
+  try {
+    if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+  } catch (e) {}
+}
+function liberarWakeLock() {
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+}
+document.addEventListener("visibilitychange", () => {
+  if (txAtivo && document.visibilityState === "visible") pedirWakeLock();
+});
+
+/* ============================================================
+   BOTÕES (ligados uma vez só)
+   ============================================================ */
+
+$("#rx-sala-form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  trocarSala($("#rx-sala-input").value);
+});
+$("#btn-rx-padrao").addEventListener("click", () => trocarSala(SALA_PADRAO));
+$("#btn-rx-tx").addEventListener("click", virarTransmissor);
+$("#btn-overlay-tx").addEventListener("click", virarTransmissor);
+
+$("#btn-rx-fullscreen").addEventListener("click", () => {
+  const wrap = $("#rx-video-wrap");
+  const video = $("#rx-video");
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (wrap.requestFullscreen) wrap.requestFullscreen();
+  else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); // iPhone
+});
+
+$("#btn-rx-sound").addEventListener("click", () => {
+  const video = $("#rx-video");
+  video.muted = !video.muted;
+  $("#btn-rx-sound").textContent = video.muted ? "🔇 Ativar som" : "🔊 Som ativo";
+  video.play().catch(() => {});
+});
+
+$("#btn-tx-stop").addEventListener("click", () => pararTransmissor());
+$("#btn-copy-link").addEventListener("click", () => {
+  const input = $("#tx-link-output");
+  input.select();
+  navigator.clipboard?.writeText(input.value).catch(() => {});
+  logTx("Link copiado.");
+});
+
+/* ============================================================
+   INÍCIO
    ============================================================ */
 
 (function init() {
   const params = new URLSearchParams(window.location.search);
-  const ehTransmissor = params.has("tx") || params.get("role") === "tx";
-
-  if (ehTransmissor) {
-    initTx();
-  } else {
-    const sala = (params.get("id") || params.get("sala") || SALA_PADRAO).trim();
-    initRx(sala);
-  }
+  salaAtual = (params.get("id") || params.get("sala") || SALA_PADRAO).trim();
+  iniciarReceptor();
 })();
 
 window.addEventListener("beforeunload", () => {
   rxAtivo = false;
+  txAtivo = false;
   if (txPeer) txPeer.destroy();
   if (rxPeer) rxPeer.destroy();
 });

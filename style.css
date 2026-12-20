@@ -244,3 +244,8 @@ video {
 
 .rx-sala-row { margin-bottom: 12px; flex-wrap: wrap; }
 .rx-sala-row input { min-width: 160px; }
+
+.spacer { flex: 1; }
+.rx-controls { flex-wrap: wrap; }
+#btn-overlay-tx { margin-top: 16px; }
+.rx-overlay p { margin: 0; }

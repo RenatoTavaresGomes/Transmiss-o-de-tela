@@ -13,44 +13,7 @@
     <span id="status-badge" class="badge badge-off">desconectado</span>
   </header>
 
-  <!-- ===================== TRANSMISSOR (abrir com ?tx) ===================== -->
-  <section id="screen-tx" class="screen hidden">
-    <div class="card">
-      <h2>Transmissor</h2>
-
-      <div id="tx-setup">
-        <label for="tx-id-input">Nome da sala:</label>
-        <div class="id-row">
-          <input id="tx-id-input" type="text" autocomplete="off" spellcheck="false">
-          <button id="btn-tx-padrao" class="btn btn-ghost" title="Voltar para a sala padrão">↺</button>
-          <button id="btn-tx-random" class="btn btn-ghost" title="Gerar nome aleatório">🎲</button>
-        </div>
-        <p class="hint">Deixe o nome padrão para usar o link fixo do site. Se trocar, o link dos receptores muda.</p>
-        <button id="btn-tx-start" class="btn btn-primary btn-lg">▶️ Iniciar transmissão</button>
-      </div>
-
-      <div id="tx-live" class="hidden">
-        <div class="share-box">
-          <p>Link para quem vai assistir:</p>
-          <div class="id-row">
-            <input id="tx-link-output" type="text" readonly>
-            <button id="btn-copy-link" class="btn btn-ghost">📋 Copiar</button>
-          </div>
-          <img id="tx-qr" alt="QR code do link" class="qr-img">
-        </div>
-
-        <video id="tx-preview" autoplay muted playsinline></video>
-
-        <p>Receptores conectados: <strong id="tx-viewer-count">0</strong></p>
-        <p class="hint">Deixe esta aba aberta. Pode minimizar o navegador e usar o programa normalmente.</p>
-        <button id="btn-tx-stop" class="btn btn-danger">⏹️ Parar transmissão</button>
-      </div>
-
-      <p id="tx-log" class="log"></p>
-    </div>
-  </section>
-
-  <!-- ===================== RECEPTOR (link padrão) ===================== -->
+  <!-- ===================== RECEPTOR (tela inicial) ===================== -->
   <section id="screen-rx" class="screen hidden">
     <div class="card card-wide">
       <form id="rx-sala-form" class="id-row rx-sala-row">
@@ -62,16 +25,46 @@
       <div id="rx-video-wrap">
         <video id="rx-video" autoplay playsinline muted></video>
         <div id="rx-overlay" class="rx-overlay">
-          <p id="rx-overlay-text">Conectando...</p>
+          <div>
+            <p id="rx-overlay-text">Conectando...</p>
+            <button id="btn-overlay-tx" class="btn btn-primary hidden">🖥️ Transmitir minha tela nesta sala</button>
+          </div>
         </div>
       </div>
 
       <div class="rx-controls">
         <button id="btn-rx-fullscreen" class="btn btn-secondary">⛶ Tela cheia</button>
         <button id="btn-rx-sound" class="btn btn-secondary">🔇 Ativar som</button>
+        <span class="spacer"></span>
+        <button id="btn-rx-tx" class="btn btn-ghost">🖥️ Transmitir minha tela</button>
       </div>
 
       <p id="rx-log" class="log"></p>
+    </div>
+  </section>
+
+  <!-- ===================== TRANSMISSOR ===================== -->
+  <section id="screen-tx" class="screen hidden">
+    <div class="card">
+      <h2>Você está transmitindo</h2>
+      <p class="hint">Sala: <strong id="tx-sala-nome"></strong></p>
+
+      <div class="share-box">
+        <p>Link para quem vai assistir:</p>
+        <div class="id-row">
+          <input id="tx-link-output" type="text" readonly>
+          <button id="btn-copy-link" class="btn btn-ghost">📋 Copiar</button>
+        </div>
+        <img id="tx-qr" alt="QR code do link" class="qr-img">
+      </div>
+
+      <video id="tx-preview" autoplay muted playsinline></video>
+
+      <p>Receptores conectados: <strong id="tx-viewer-count">0</strong></p>
+      <p class="hint">Deixe esta aba aberta. Pode minimizar o navegador e usar o programa normalmente.</p>
+      <button id="btn-tx-stop" class="btn btn-danger">⏹️ Parar transmissão</button>
+
+      <p id="tx-log" class="log"></p>
     </div>
   </section>
 
